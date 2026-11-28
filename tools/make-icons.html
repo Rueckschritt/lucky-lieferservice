@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Icons erzeugen</title>
+<body style="background:#222;color:#eee;font-family:sans-serif">
+<div id="out"></div>
+<script type="module">
+const svgText = await (await fetch("../icons/logo.svg")).text();
+const img = new Image();
+img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgText);
+await img.decode();
+
+function bg(ctx, s, rounded) {
+  const g = ctx.createRadialGradient(s * 0.5, s * 0.3, s * 0.05, s * 0.5, s * 0.5, s * 0.75);
+  g.addColorStop(0, "#1f1d16");
+  g.addColorStop(1, "#07070b");
+  ctx.fillStyle = g;
+  if (rounded) { ctx.beginPath(); ctx.roundRect(0, 0, s, s, s * 0.22); ctx.fill(); }
+  else ctx.fillRect(0, 0, s, s);
+  // feiner Goldring
+  ctx.strokeStyle = "rgba(245,196,81,.35)";
+  ctx.lineWidth = s * 0.012;
+  ctx.beginPath(); ctx.arc(s / 2, s / 2, s * 0.42, 0, Math.PI * 2); ctx.stroke();
+}
+
+async function make(name, s, { pad = 0.12, background = true, mono = false } = {}) {
+  const c = document.createElement("canvas");
+  c.width = c.height = s;
+  const ctx = c.getContext("2d");
+  if (background) bg(ctx, s, false);
+  const p = s * pad;
+  if (!mono) { ctx.shadowColor = "rgba(52,245,161,.45)"; ctx.shadowBlur = s * 0.06; }
+  ctx.drawImage(img, p, p, s - 2 * p, s - 2 * p);
+  if (mono) { ctx.globalCompositeOperation = "source-in"; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, s, s); }
+  const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+  const res = await fetch(`/__save?path=icons/${name}`, { method: "POST", body: blob });
+  document.getElementById("out").append(Object.assign(document.createElement("p"), { textContent: name + ": " + (await res.text()) }));
+  c.style.cssText = "width:96px;height:96px;margin:6px";
+  document.getElementById("out").append(c);
+}
+
+await make("icon-192.png", 192, { pad: 0.1 });
+await make("icon-512.png", 512, { pad: 0.1 });
+await make("maskable-512.png", 512, { pad: 0.2 });
+await make("apple-touch-icon.png", 180, { pad: 0.1 });
+await make("badge-72.png", 72, { pad: 0.04, background: false, mono: true });
+document.title = "fertig";
+</script>
+</body>

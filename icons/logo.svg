@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Lucky Industries Logo">
+  <defs>
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7dffc4"/>
+      <stop offset=".55" stop-color="#22d483"/>
+      <stop offset="1" stop-color="#0a8a57"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff1b8"/>
+      <stop offset=".45" stop-color="#f5c451"/>
+      <stop offset="1" stop-color="#b8861f"/>
+    </linearGradient>
+    <linearGradient id="goldDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9a434"/>
+      <stop offset="1" stop-color="#8a5f12"/>
+    </linearGradient>
+    <path id="l" d="M0 -4 C-5 -11 -25 -16 -25 -31 C-25 -42 -12 -47 0 -36 C12 -47 25 -42 25 -31 C25 -16 5 -11 0 -4 Z"/>
+  </defs>
+  <path d="M70 76 C78 92 82 104 96 116" fill="none" stroke="#14b06c" stroke-width="6" stroke-linecap="round"/>
+  <g transform="translate(64 62)" fill="url(#leaf)" stroke="#063d27" stroke-opacity=".45" stroke-width="1.5">
+    <use href="#l" transform="rotate(-45)"/>
+    <use href="#l" transform="rotate(45)"/>
+    <use href="#l" transform="rotate(135)"/>
+    <use href="#l" transform="rotate(225)"/>
+  </g>
+  <g transform="translate(64 62)" fill="#fff" opacity=".28">
+    <path d="M-12 -30 C-18 -34 -24 -30 -22 -24" transform="rotate(-45)" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+  <g stroke="#3a2705" stroke-opacity=".55" stroke-width="1.2" stroke-linejoin="round">
+    <path d="M64 46 L80 54.5 L64 63 L48 54.5 Z" fill="url(#gold)"/>
+    <path d="M48 54.5 L64 63 L64 81 L48 72.5 Z" fill="url(#goldDark)"/>
+    <path d="M64 63 L80 54.5 L80 72.5 L64 81 Z" fill="#c8922a"/>
+  </g>
+  <path d="M56 50.2 L72 58.8 L72 63.5 L68.5 65.4 L68.5 60.7 L52.5 52.1 Z" fill="#fff7d6" opacity=".9"/>
+</svg>

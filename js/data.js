@@ -1,0 +1,199 @@
+// Datenschicht: Supabase (echt, Echtzeit) oder Demo (lokal, BroadcastChannel zwischen Tabs)
+const DEFAULT_SETTINGS = { names: ["Mama", "Papa"], pinHash: null };
+
+function cfg() {
+  return window.LUCKY_CONFIG || {};
+}
+
+export function isDemo() {
+  const c = cfg();
+  return !(c.supabaseUrl && c.supabaseKey);
+}
+
+// ------------------------------------------------------------------ Demo
+class DemoBackend {
+  constructor() {
+    this.mode = "demo";
+    this.listeners = new Set();
+    this.settingsListeners = new Set();
+    this.notifyListeners = new Set();
+    this.statusListeners = new Set();
+    this.ch = "BroadcastChannel" in window ? new BroadcastChannel("lucky-demo") : null;
+    if (this.ch) this.ch.onmessage = (e) => this._onMsg(e.data);
+    window.addEventListener("storage", (e) => {
+      if (e.key === "lucky.demo.orders") this.listeners.forEach((cb) => cb(null, "reload"));
+    });
+  }
+  _load() {
+    try { return JSON.parse(localStorage.getItem("lucky.demo.orders")) || []; } catch { return []; }
+  }
+  _save(list) { localStorage.setItem("lucky.demo.orders", JSON.stringify(list)); }
+  _onMsg(m) {
+    if (m.kind === "order") this.listeners.forEach((cb) => cb(m.order));
+    if (m.kind === "settings") this.settingsListeners.forEach((cb) => cb(m.settings));
+    if (m.kind === "notify") this.notifyListeners.forEach((cb) => cb(m.type, m.order));
+  }
+  _emit(order) {
+    this.ch?.postMessage({ kind: "order", order });
+    this.listeners.forEach((cb) => cb(order));
+  }
+  async init() { this.statusListeners.forEach((cb) => cb("demo")); }
+  onStatus(cb) { this.statusListeners.add(cb); cb("demo"); }
+  async listOrders() { return this._load().sort((a, b) => b.id - a.id); }
+  async createOrder(o) {
+    const list = this._load();
+    const id = list.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    const now = new Date();
+    const order = {
+      ...o, id, created_at: now.toISOString(),
+      deadline: new Date(now.getTime() + o.time_limit_sec * 1000).toISOString(),
+      status: "angefordert", accepted_at: null, en_route_at: null, delivered_at: null, cancelled_at: null,
+      rating: null, rating_comment: null, rated_at: null, notified: [],
+    };
+    list.push(order);
+    this._save(list);
+    this._emit(order);
+    return order;
+  }
+  async updateOrder(id, patch) {
+    const list = this._load();
+    const o = list.find((x) => x.id === id);
+    if (!o) throw new Error("Auftrag nicht gefunden");
+    const now = new Date().toISOString();
+    if (patch.status && patch.status !== o.status) {
+      if (patch.status === "angenommen") o.accepted_at = now;
+      if (patch.status === "unterwegs") { o.en_route_at = now; o.accepted_at ||= now; }
+      if (patch.status === "abgeliefert") { o.delivered_at = now; o.accepted_at ||= now; o.en_route_at ||= now; }
+      if (patch.status === "storniert") o.cancelled_at = now;
+    }
+    if (patch.rating != null) o.rated_at = now;
+    Object.assign(o, patch);
+    this._save(list);
+    this._emit(o);
+    return o;
+  }
+  onChange(cb) { this.listeners.add(cb); }
+  async getSettings() {
+    try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem("lucky.demo.settings")) }; }
+    catch { return { ...DEFAULT_SETTINGS }; }
+  }
+  async saveSettings(s) {
+    localStorage.setItem("lucky.demo.settings", JSON.stringify(s));
+    this.ch?.postMessage({ kind: "settings", settings: s });
+    return s;
+  }
+  onSettings(cb) { this.settingsListeners.add(cb); }
+  async registerPush() { return true; }
+  async unregisterPush() { return true; }
+  async pushDevices() { return []; }
+  // Im Demo-Modus "benachrichtigen" sich die Tabs gegenseitig
+  async notify(type, order) {
+    this.ch?.postMessage({ kind: "notify", type, order });
+    return { demo: true };
+  }
+  onNotify(cb) { this.notifyListeners.add(cb); }
+  async testPush() { return { demo: true }; }
+}
+
+// ------------------------------------------------------------------ Supabase
+class SupabaseBackend {
+  constructor() {
+    this.mode = "supabase";
+    this.listeners = new Set();
+    this.settingsListeners = new Set();
+    this.statusListeners = new Set();
+    this.status = "connecting";
+  }
+  _setStatus(s) {
+    this.status = s;
+    this.statusListeners.forEach((cb) => cb(s));
+  }
+  async init() {
+    const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
+    const c = cfg();
+    this.sb = createClient(c.supabaseUrl, c.supabaseKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    this._subscribe();
+  }
+  _subscribe() {
+    if (this.channel) this.sb.removeChannel(this.channel);
+    this._setStatus("connecting");
+    this.channel = this.sb
+      .channel("lucky-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, (p) => {
+        if (p.new && p.new.id) this.listeners.forEach((cb) => cb(p.new));
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "app_settings" }, (p) => {
+        if (p.new?.key === "family") this.settingsListeners.forEach((cb) => cb({ ...DEFAULT_SETTINGS, ...p.new.value }));
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") this._setStatus("live");
+        else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") this._setStatus("offline");
+      });
+  }
+  // Nach dem Aufwachen (z. B. iPhone-Sperrbildschirm) neu verbinden
+  reconnect() {
+    if (this.status !== "live") this._subscribe();
+    this.listeners.forEach((cb) => cb(null, "reload"));
+  }
+  onStatus(cb) { this.statusListeners.add(cb); cb(this.status); }
+  _check({ data, error }) {
+    if (error) throw new Error(error.message || "Serverfehler");
+    return data;
+  }
+  async listOrders() {
+    return this._check(await this.sb.from("orders").select("*").order("id", { ascending: false }).limit(1000));
+  }
+  async createOrder(o) {
+    return this._check(await this.sb.from("orders").insert(o).select().single());
+  }
+  async updateOrder(id, patch) {
+    return this._check(await this.sb.from("orders").update(patch).eq("id", id).select().single());
+  }
+  onChange(cb) { this.listeners.add(cb); }
+  async getSettings() {
+    const data = this._check(await this.sb.from("app_settings").select("value").eq("key", "family").maybeSingle());
+    return { ...DEFAULT_SETTINGS, ...(data?.value || {}) };
+  }
+  async saveSettings(s) {
+    this._check(await this.sb.from("app_settings").update({ value: s, updated_at: new Date().toISOString() }).eq("key", "family"));
+    return s;
+  }
+  onSettings(cb) { this.settingsListeners.add(cb); }
+  async registerPush(sub, role, device) {
+    this._check(await this.sb.rpc("register_push", {
+      p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth, p_role: role, p_device: device,
+    }));
+    return true;
+  }
+  async unregisterPush(endpoint) {
+    this._check(await this.sb.rpc("unregister_push", { p_endpoint: endpoint }));
+    return true;
+  }
+  async pushDevices() {
+    return this._check(await this.sb.rpc("push_devices"));
+  }
+  async notify(type, order) {
+    try {
+      const { data, error } = await this.sb.functions.invoke("send-push", { body: { type, orderId: order.id } });
+      if (error) throw error;
+      return data;
+    } catch (e) {
+      console.warn("Push-Versand fehlgeschlagen", e);
+      return { error: String(e?.message || e) };
+    }
+  }
+  onNotify() {}
+  async testPush(endpoint) {
+    const { data, error } = await this.sb.functions.invoke("send-push", { body: { type: "test", endpoint } });
+    if (error) {
+      let msg = error.message;
+      try { msg = (await error.context.json()).error || msg; } catch {}
+      throw new Error(msg);
+    }
+    return data;
+  }
+}
+
+export function createBackend() {
+  return isDemo() ? new DemoBackend() : new SupabaseBackend();
+}

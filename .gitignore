@@ -1,0 +1,3 @@
+tools/.vapid-keys.json
+.claude/
+__pycache__/

@@ -1,0 +1,230 @@
+// Lucky Industries Lieferservice – Edge Function "send-push"
+// Verschickt echte Web-Push-Nachrichten (RFC 8291 aes128gcm + VAPID, RFC 8292)
+// ohne externe Abhaengigkeiten – nur WebCrypto. Der Code ist bewusst reines
+// JavaScript (gueltiges TypeScript), damit er auch im Browser getestet werden kann.
+//
+// Aufruf (POST, JSON):
+//   { "type": "new" | "accepted" | "enroute" | "delivered" | "rated" | "cancelled", "orderId": 42 }
+//   { "type": "test", "endpoint": "https://..." }
+//
+// Benoetigte Secrets: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (optional)
+// Automatisch vorhanden: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+
+const enc = new TextEncoder();
+
+export function b64uEncode(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function b64uDecode(str) {
+  let s = String(str).replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function concat(...parts) {
+  const len = parts.reduce((n, p) => n + p.length, 0);
+  const out = new Uint8Array(len);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+async function hkdf(salt, ikm, info, length) {
+  const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, length * 8);
+  return new Uint8Array(bits);
+}
+
+/** VAPID-Authorization-Header (RFC 8292) */
+export async function vapidAuthorization(endpoint, vapid) {
+  const aud = new URL(endpoint).origin;
+  const header = b64uEncode(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const claims = b64uEncode(enc.encode(JSON.stringify({
+    aud,
+    exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: vapid.subject,
+  })));
+  const pub = b64uDecode(vapid.publicKey);
+  const jwk = {
+    kty: "EC", crv: "P-256", ext: true,
+    d: vapid.privateKey,
+    x: b64uEncode(pub.slice(1, 33)),
+    y: b64uEncode(pub.slice(33, 65)),
+  };
+  const key = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(header + "." + claims));
+  return `vapid t=${header}.${claims}.${b64uEncode(sig)}, k=${vapid.publicKey}`;
+}
+
+/** Verschluesselt den Payload fuer eine Subscription (RFC 8291, aes128gcm) */
+// `fixed` nur fuer Tests (RFC 8291 Anhang A): { asKeys, salt }
+export async function encryptPayload(p256dh, auth, plaintext, fixed = null) {
+  const uaPublic = b64uDecode(p256dh);
+  const authSecret = b64uDecode(auth);
+  const asKeys = fixed?.asKeys || await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", asKeys.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, asKeys.privateKey, 256));
+  const ikm = await hkdf(authSecret, shared, concat(enc.encode("WebPush: info\u0000"), uaPublic, asPublic), 32);
+  const salt = fixed?.salt || crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, enc.encode("Content-Encoding: aes128gcm\u0000"), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode("Content-Encoding: nonce\u0000"), 12);
+  const padded = concat(enc.encode(plaintext), new Uint8Array([2]));
+  const aesKey = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aesKey, padded));
+  const rs = new Uint8Array([0, 0, 0x10, 0]); // Record-Groesse 4096
+  return concat(salt, rs, new Uint8Array([asPublic.length]), asPublic, ct);
+}
+
+/** Baut den kompletten HTTP-Request an den Push-Dienst */
+export async function buildPushRequest(sub, payload, vapid, opts = {}) {
+  const body = await encryptPayload(sub.p256dh, sub.auth, JSON.stringify(payload));
+  return {
+    endpoint: sub.endpoint,
+    headers: {
+      "Content-Encoding": "aes128gcm",
+      "Content-Type": "application/octet-stream",
+      "TTL": String(opts.ttl ?? 3600),
+      "Urgency": opts.urgency || "high",
+      "Authorization": await vapidAuthorization(sub.endpoint, vapid),
+    },
+    body,
+  };
+}
+
+// ---------------------------------------------------------------- Texte
+
+export function orderNo(id) {
+  return "#LI-" + String(id).padStart(4, "0");
+}
+
+function mmss(sec) {
+  sec = Math.max(0, Math.round(sec));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+
+export function buildMessage(type, o, now = Date.now()) {
+  const no = orderNo(o.id);
+  const what = `${o.icon} ${o.title}`;
+  const base = { type, orderId: o.id, tag: `order-${o.id}`, url: `./?order=${o.id}`, priority: o.priority };
+  if (type === "new") {
+    const left = (new Date(o.deadline).getTime() - now) / 1000;
+    const prefix = o.priority === "sofort" ? "🚨 SOFORT! " : o.priority === "dringend" ? "⚡ Dringend · " : "";
+    const parts = [`${what} von ${o.orderer} angefordert`];
+    if (o.summary) parts.push(o.summary);
+    parts.push(`du hast ${mmss(left)} Min.`);
+    return { ...base, title: `${prefix}Neuer Auftrag ${no}`, body: parts.join(" – "), requireInteraction: o.priority !== "normal" };
+  }
+  if (type === "accepted") return { ...base, title: `✅ Angenommen · ${no}`, body: `Dein ${what} wurde angenommen. Der Lieferant legt los!` };
+  if (type === "enroute") return { ...base, title: `🛵 Unterwegs · ${no}`, body: `Dein ${what} ist auf dem Weg zu dir.` };
+  if (type === "delivered") {
+    const late = (new Date(o.delivered_at).getTime() - new Date(o.deadline).getTime()) / 1000;
+    const timing = late <= 0 ? "pünktlich ✅" : `${mmss(late)} Min. zu spät ⏰`;
+    return { ...base, title: `📦 Abgeliefert · ${no}`, body: `${what} ist da (${timing}). Jetzt bewerten ⭐` };
+  }
+  if (type === "rated") {
+    const stars = "⭐".repeat(o.rating || 0);
+    const c = o.rating_comment ? `: „${o.rating_comment}“` : "";
+    return { ...base, title: `${stars} Neue Bewertung · ${no}`, body: `${o.orderer} hat ${what} mit ${o.rating} ${o.rating === 1 ? "Stern" : "Sternen"} bewertet${c}` };
+  }
+  if (type === "cancelled") return { ...base, title: `❌ Storniert · ${no}`, body: `${o.orderer} hat ${what} storniert. Pause! 😎` };
+  throw new Error("Unbekannter Typ: " + type);
+}
+
+// ---------------------------------------------------------------- Server
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const TARGET = { new: "lieferant", rated: "lieferant", cancelled: "lieferant", accepted: "auftraggeber", enroute: "auftraggeber", delivered: "auftraggeber" };
+const VALID = {
+  new: (o) => o.status === "angefordert",
+  accepted: (o) => ["angenommen", "unterwegs", "abgeliefert"].includes(o.status),
+  enroute: (o) => ["unterwegs", "abgeliefert"].includes(o.status),
+  delivered: (o) => o.status === "abgeliefert",
+  rated: (o) => o.rating != null,
+  cancelled: (o) => o.status === "storniert",
+};
+
+function json(obj, status = 200) {
+  return new Response(JSON.stringify(obj), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+}
+
+function env(name) {
+  return globalThis.Deno?.env.get(name) || "";
+}
+
+async function rest(path, init = {}) {
+  const key = env("SUPABASE_SERVICE_ROLE_KEY");
+  const headers = { apikey: key, "Content-Type": "application/json", ...(init.headers || {}) };
+  if (key.startsWith("eyJ")) headers.Authorization = `Bearer ${key}`;
+  const res = await fetch(`${env("SUPABASE_URL")}/rest/v1/${path}`, { ...init, headers });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`DB ${res.status}: ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+async function sendOne(sub, msg, vapid, opts) {
+  try {
+    const r = await buildPushRequest(sub, msg, vapid, opts);
+    const res = await fetch(r.endpoint, { method: "POST", headers: r.headers, body: r.body });
+    if (res.status === 404 || res.status === 410) {
+      await rest(`push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`, { method: "DELETE" });
+      return { ok: false, status: res.status, removed: true, device: sub.device };
+    }
+    const text = res.ok ? "" : await res.text();
+    return { ok: res.ok, status: res.status, device: sub.device, error: text || undefined };
+  } catch (e) {
+    return { ok: false, status: 0, device: sub.device, error: String(e) };
+  }
+}
+
+export async function handler(req) {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  try {
+    const { type, orderId, endpoint } = await req.json();
+    const vapid = {
+      publicKey: env("VAPID_PUBLIC_KEY"),
+      privateKey: env("VAPID_PRIVATE_KEY"),
+      subject: env("VAPID_SUBJECT") || "https://github.com/",
+    };
+    if (!vapid.publicKey || !vapid.privateKey) return json({ error: "VAPID-Schlüssel fehlen" }, 500);
+
+    let subs, msg, opts;
+    if (type === "test") {
+      if (!endpoint) return json({ error: "endpoint fehlt" }, 400);
+      subs = await rest(`push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}&select=*`);
+      msg = { type: "test", title: "🍀 Test erfolgreich", body: "Benachrichtigungen funktionieren auf diesem Gerät. Lucky Industries liefert!", tag: "test", url: "./" };
+      opts = { ttl: 120, urgency: "high" };
+    } else {
+      const role = TARGET[type];
+      if (!role || !Number.isFinite(Number(orderId))) return json({ error: "ungültige Anfrage" }, 400);
+      const [order] = await rest(`orders?id=eq.${Number(orderId)}&select=*`);
+      if (!order || !VALID[type](order)) return json({ skipped: "Status passt nicht" });
+      const claimed = await rest("rpc/claim_notification", {
+        method: "POST",
+        body: JSON.stringify({ p_order_id: order.id, p_kind: type }),
+      });
+      if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
+      msg = buildMessage(type, claimed[0]);
+      subs = await rest(`push_subscriptions?role=eq.${role}&select=*`);
+      opts = { ttl: type === "new" ? 6 * 3600 : 24 * 3600, urgency: type === "new" ? "high" : "normal" };
+    }
+    const results = await Promise.all((subs || []).map((s) => sendOne(s, msg, vapid, opts)));
+    return json({ sent: results.filter((r) => r.ok).length, total: results.length, results });
+  } catch (e) {
+    return json({ error: String(e?.message || e) }, 500);
+  }
+}
+
+globalThis.Deno?.serve?.(handler);
