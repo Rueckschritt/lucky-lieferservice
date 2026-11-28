@@ -61,8 +61,17 @@ function ordererName() {
   return s.quickWho || "Mama";
 }
 
+// Angeheftete Kacheln (📌) pro Geraet und Person
+const pinKey = () => "lucky.pins." + ordererName();
+function pins() { try { return JSON.parse(localStorage.getItem(pinKey())) || []; } catch { return []; } }
+function setPins(p) { localStorage.setItem(pinKey(), JSON.stringify(p)); }
+
 function quickTiles() {
-  return favorites(C.ordersArr(), ordererName(), 8);
+  const all = favorites(C.ordersArr(), ordererName(), 30);
+  const p = pins();
+  const pinned = p.map((k) => all.find((t) => t.key === k)).filter(Boolean).map((t) => ({ ...t, pinned: true }));
+  const rest = all.filter((t) => !p.includes(t.key));
+  return [...pinned, ...rest].slice(0, Math.max(8, pinned.length));
 }
 
 export function mountQuick(view) {
@@ -78,21 +87,28 @@ export function mountQuick(view) {
       <div id="rec-list"></div>
     </section>
   </section>`;
+  C.$("#quick-grid").classList.add("anim");
   updateQuick();
+  setTimeout(() => C.$("#quick-grid")?.classList.remove("anim"), 900);
 }
 
 export function updateQuick() {
   const grid = C.$("#quick-grid");
   if (!grid) return;
   const tiles = quickTiles();
-  grid.innerHTML = tiles.map((t, i) => `<div class="qtile ${i === 0 && t.fav ? "top" : ""}" style="animation-delay:${i * 45}ms">
+  const unpinned = tiles.filter((t) => !t.pinned);
+  // die meistbestellte Kachel ist gross – aber nur, wenn sie wirklich vorne liegt (kein Gleichstand)
+  const topKey = unpinned[0]?.fav && unpinned[0].count > (unpinned[1]?.count || 0) && unpinned[0].count >= 2 ? unpinned[0].key : null;
+  const html = tiles.map((t, i) => `<div class="qtile ${t.key === topKey ? "top" : ""} ${t.pinned ? "pinned" : ""}" style="animation-delay:${i * 45}ms">
       <button class="qt-main" data-action="quick-order" data-key="${C.esc(t.key)}" aria-label="${C.esc(t.title)} bestellen">
-        ${t.fav ? `<span class="qt-fav">${i === 0 ? "👑" : "⭐"} ${t.count}×</span>` : ""}
+        ${t.fav ? `<span class="qt-fav">${t.key === topKey ? "👑" : "⭐"} ${t.count}×</span>` : ""}
         <span class="qt-icon cat-${t.category}">${ICONS[t.category] || ICONS.sonstiges}</span>
         <b>${C.esc(t.title)}</b>
       </button>
+      <button class="qt-pin ${t.pinned ? "on" : ""}" data-action="quick-pin" data-key="${C.esc(t.key)}" aria-label="${t.pinned ? "Lösen" : "Oben anheften"}" aria-pressed="${!!t.pinned}">📌</button>
       <button class="qt-adjust" data-action="quick-adjust" data-key="${C.esc(t.key)}" aria-label="${C.esc(t.title)} anpassen">⚙️ Anpassen</button>
     </div>`).join("");
+  if (grid.dataset.html !== html) { grid.innerHTML = html; grid.dataset.html = html; }
   updateRecurringList();
 }
 
@@ -712,6 +728,14 @@ export const CLICK = {
   "quick-order": (el) => quickOrder(el),
   "quick-adjust": (el) => { const t = tileByKey(el.dataset.key); if (t) openOrderModal({ ...t, orderer: ordererName() }); },
   "quick-new": () => openOrderModal({ orderer: ordererName() }),
+  "quick-pin": (el) => {
+    const k = el.dataset.key;
+    const p = pins();
+    const on = p.includes(k);
+    setPins(on ? p.filter((x) => x !== k) : [...p, k]);
+    C.toast(on ? "Gelöst" : "Oben angeheftet 📌", on ? "Die Kachel sortiert sich wieder nach Häufigkeit." : "Bleibt jetzt immer ganz oben.", { icon: "📌", timeout: 2500 });
+    updateQuick();
+  },
   "quick-who": (el) => { C.state.quickWho = el.dataset.value; C.mountView(); },
   "rec-new": () => openOrderModal({ orderer: ordererName(), repeat: { kind: "wochentage", days: [1, 2, 3, 4, 5], time: "07:00", now: false } }),
   "rec-edit": (el) => {

@@ -1324,3 +1324,66 @@ span.cl-box { cursor: default; }
 @keyframes gift-shake { 0%, 70%, 100% { transform: rotate(0); } 75% { transform: rotate(-6deg); } 80% { transform: rotate(6deg); } 85% { transform: rotate(-4deg); } 90% { transform: rotate(3deg); } }
 @keyframes gift-gone { to { transform: scale(.3); opacity: 0; height: 0; margin: 0; } }
 .gift-content { width: 100%; text-align: left; animation: voucher-flip .9s var(--ease) both; }
+
+/* ================================================ Mobil-Feinschliff & Anheften */
+.qtile { animation: none; }
+.quick-grid.anim .qtile { animation: card-in .55s var(--ease-out) both; }
+.qtile.pinned { box-shadow: var(--shadow), 0 0 0 1px rgba(245,196,81,.5) inset; }
+.qt-pin { position: absolute; top: 4px; right: 4px; width: 40px; height: 40px; border: 0; border-radius: 12px; background: none; font-size: 16px; cursor: pointer; opacity: .3; filter: grayscale(1); transition: opacity .2s, filter .2s, background .2s, transform .2s var(--ease); }
+.qt-pin:hover { opacity: .7; }
+.qt-pin.on { opacity: 1; filter: none; background: rgba(245,196,81,.15); transform: rotate(-20deg); }
+.qt-adjust { min-height: 36px; padding: 7px 12px; font-size: 12px; }
+.qt-main b { padding: 0 6px; overflow-wrap: anywhere; }
+.qtile { display: flex; flex-direction: column; }
+.qt-main { flex: 1; min-height: 0; padding: 20px 10px 10px; }
+.qtile.top .qt-main { min-height: 0; padding: 20px 18px 10px; }
+.qt-adjust { position: static; align-self: stretch; margin: 0 10px 10px; }
+@media (max-width: 430px) {
+  .quick-grid { gap: 10px; }
+  .qt-icon { width: 60px; height: 60px; border-radius: 18px !important; }
+  .qt-icon svg { width: 34px; height: 34px; }
+  .qtile.top .qt-icon { width: 72px; height: 72px; }
+  .qtile.top .qt-icon svg { width: 42px; height: 42px; }
+  .qt-main { gap: 8px; padding: 18px 6px 8px; }
+  .qt-main b { font-size: 15px; }
+  .qtile.top .qt-main b { font-size: 20px; }
+  .quick-page h1 { font-size: 26px; }
+  .page-head { margin-bottom: 14px; }
+}
+
+/* Raster duerfen nie breiter als der Bildschirm werden */
+.cat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.timer-kinds, .prio-seg, .reward-seg, .snooze-grid, .tip-facts, .kpis, .acct-choices, .role-cards { grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); }
+.orders-seg { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.snooze-grid, .role-cards, .acct-choices { --cols: 2; }
+.tk-btn, .prio-btn, .rs-btn, .ct-title { overflow-wrap: anywhere; hyphens: auto; }
+.modal-backdrop { padding: max(16px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom)); }
+.modal { max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom))); }
+
+@media (max-width: 430px) {
+  /* Abstaende */
+  .view { padding-left: 12px; padding-right: 12px; }
+  .order-modal-wrap { padding: 14px 8px 10px; }
+  .step { padding: 14px; }
+  .cat-grid { gap: 6px; }
+  .cat-tile { padding: 10px 2px 8px; }
+  .ct-icon { width: 44px; height: 44px; } .ct-icon svg { width: 26px; height: 26px; }
+  .ct-title { font-size: 11px; }
+  .tk-btn { font-size: 12px; padding: 12px 4px; }
+  .kpis { --cols: 2; }
+  .acct-choices { --cols: 1; }
+  .card { padding: 14px; }
+  /* grosse Tippflaechen (mind. ~40 px) */
+  .chip, .chip-sm { min-height: 40px; }
+  .btn-sm, .btn-xs { min-height: 40px; padding-left: 12px; padding-right: 12px; }
+  .icon-btn { width: 40px; height: 40px; }
+  .lg-order { padding: 8px 8px; }
+  .name-chip button { min-width: 32px; min-height: 32px; font-size: 22px; }
+  .tab { min-height: 56px; }
+  /* iPhone zoomt bei Schrift < 16 px in Eingabefeldern – verhindern */
+  .input, .input-sm, .select, textarea, input, select { font-size: 16px; }
+  .code-input { font-size: 30px; }
+  /* Chat-Hoehe inkl. Home-Leiste */
+  .chat-page { height: calc(100dvh - var(--tabbar) - 128px - env(safe-area-inset-bottom) - env(safe-area-inset-top)); }
+}
+@media (max-width: 430px) { .lg-order { min-height: 36px; } .modal-x { width: 44px; height: 44px; } }

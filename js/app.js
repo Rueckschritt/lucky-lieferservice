@@ -10,7 +10,7 @@ import * as V3 from "./v3.js";
 import * as V4 from "./v4.js";
 import * as V5 from "./v5.js";
 
-const VERSION = "4.1.0";
+const VERSION = "4.2.0";
 const backend = createBackend();
 window.__lucky = { backend }; // fuer Tests in der Konsole
 

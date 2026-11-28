@@ -22,11 +22,13 @@ export function favorites(orders, orderer, max = 8) {
     const g = groups.get(k) || { key: k, count: 0, last: 0, items: [] };
     g.count++;
     g.last = Math.max(g.last, new Date(o.created_at).getTime());
+    g.first = Math.min(g.first ?? Infinity, new Date(o.created_at).getTime());
     g.items.push(o);
     groups.set(k, g);
   }
   const favs = [...groups.values()]
-    .sort((a, b) => b.count - a.count || b.last - a.last)
+    // Haeufigkeit zuerst; bei Gleichstand bleibt die aeltere Kachel oben (stabil, springt nicht nach jeder Bestellung)
+    .sort((a, b) => b.count - a.count || a.first - b.first || (a.key < b.key ? -1 : 1))
     .slice(0, max)
     .map((g) => {
       const o = g.items[0];
