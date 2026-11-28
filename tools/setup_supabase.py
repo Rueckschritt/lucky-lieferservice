@@ -41,7 +41,23 @@ def call(method, path, token, body=None, content_type="application/json", raw=No
         raise RuntimeError(f"{method} {path} -> {e.code}: {e.read().decode()[:400]}")
 
 
+def load_env():
+    """Liest SUPABASE_PROJECT_REF / SUPABASE_ACCESS_TOKEN aus der Datei .env (falls vorhanden)."""
+    path = os.path.join(ROOT, ".env")
+    if not os.path.exists(path):
+        return
+    for line in open(path, encoding="utf-8-sig"):
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        v = v.strip().strip('"').strip("'")
+        if v and not os.environ.get(k.strip()):
+            os.environ[k.strip()] = v
+
+
 def main():
+    load_env()
     print("🍀 Lucky Industries – Supabase-Einrichtung\n")
     ref = os.environ.get("SUPABASE_PROJECT_REF") or input("Projekt-Referenz (z. B. abcdefghijklmnop oder die Projekt-URL): ").strip()
     m = re.search(r"([a-z0-9]{20})", ref)

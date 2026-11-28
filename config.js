@@ -1,8 +1,7 @@
-// Lucky Industries Lieferservice – Verbindung zum Server.
-// Leer lassen = Demo-Modus (nur auf diesem Geraet, ohne Server).
-// Wird von tools/setup_supabase.py automatisch ausgefuellt.
+// Lucky Industries Lieferservice – Verbindung zum Server (automatisch erzeugt).
+// Diese Werte sind oeffentlich (Browser-Schluessel), keine Geheimnisse.
 window.LUCKY_CONFIG = {
-  supabaseUrl: "",
-  supabaseKey: "",
-  vapidPublicKey: "",
+  supabaseUrl: "https://hkuprxrnoynpgstrfyrs.supabase.co",
+  supabaseKey: "sb_publishable_MK-X7G47jA6vSMe_uARR9Q_74ULFE_-",
+  vapidPublicKey: "BNiFVwizuQMNLadIECWCXMINrk1oc8aaOzyMbJmWN8pjPb5g_ega6ajhCUpNNxDMjCZscC5r0b1zXsIw48w5pIo",
 };

@@ -146,6 +146,10 @@ create policy "settings lesen"   on public.app_settings for select to anon, auth
 create policy "settings aendern" on public.app_settings for update to anon, authenticated using (true) with check (true);
 grant select, update on public.app_settings to anon, authenticated;
 
+-- Edge Function (service_role) braucht vollen Zugriff
+grant all on public.orders, public.push_subscriptions, public.app_settings to service_role;
+grant usage, select on all sequences in schema public to service_role, anon, authenticated;
+
 -- ------------------------------------------------------------ Realtime
 do $$ begin
   alter publication supabase_realtime add table public.orders;
