@@ -138,6 +138,18 @@ export function buildMessage(type, o, now = Date.now()) {
   throw new Error("Unbekannter Typ: " + type);
 }
 
+export function euro(cents) {
+  return (cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+}
+
+export function buildTipMessage(t) {
+  return {
+    type: "tip", tipId: t.id, orderId: t.order_id, tag: `tip-${t.id}`, url: "./?tab=trinkgeld",
+    title: `💰 ${t.from_name} hat dir ${euro(t.amount_cents)} Trinkgeld gegeben!`,
+    body: (t.note ? `„${t.note}“ – ` : "") + (t.order_id ? `für ${orderNo(t.order_id)}. ` : "") + "Nur zum Mitschreiben – das Geld gibt es in bar. 💵",
+  };
+}
+
 // ---------------------------------------------------------------- Server
 
 const CORS = {
@@ -174,6 +186,10 @@ async function rest(path, init = {}) {
   return text ? JSON.parse(text) : null;
 }
 
+function targets(role, profiles) {
+  return rest("rpc/push_targets", { method: "POST", body: JSON.stringify({ p_role: role, p_profiles: profiles }) });
+}
+
 async function sendOne(sub, msg, vapid, opts) {
   try {
     const r = await buildPushRequest(sub, msg, vapid, opts);
@@ -192,7 +208,7 @@ async function sendOne(sub, msg, vapid, opts) {
 export async function handler(req) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
-    const { type, orderId, endpoint } = await req.json();
+    const { type, orderId, endpoint, tipId } = await req.json();
     const vapid = {
       publicKey: env("VAPID_PUBLIC_KEY"),
       privateKey: env("VAPID_PRIVATE_KEY"),
@@ -206,6 +222,13 @@ export async function handler(req) {
       subs = await rest(`push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}&select=*`);
       msg = { type: "test", title: "🍀 Test erfolgreich", body: "Benachrichtigungen funktionieren auf diesem Gerät. Lucky Industries liefert!", tag: "test", url: "./" };
       opts = { ttl: 120, urgency: "high" };
+    } else if (type === "tip") {
+      const claimed = await rest("rpc/claim_tip", { method: "POST", body: JSON.stringify({ p_tip_id: Number(tipId ?? orderId) }) });
+      if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
+      const tip = claimed[0];
+      msg = buildTipMessage(tip);
+      subs = await targets("lieferant", tip.to_profile_id ? [tip.to_profile_id] : null);
+      opts = { ttl: 24 * 3600, urgency: "normal" };
     } else {
       const role = TARGET[type];
       if (!role || !Number.isFinite(Number(orderId))) return json({ error: "ungültige Anfrage" }, 400);
@@ -216,8 +239,17 @@ export async function handler(req) {
         body: JSON.stringify({ p_order_id: order.id, p_kind: type }),
       });
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
-      msg = buildMessage(type, claimed[0]);
-      subs = await rest(`push_subscriptions?role=eq.${role}&select=*`);
+      const o = claimed[0];
+      msg = buildMessage(type, o);
+      let profiles = null;
+      if (role === "auftraggeber") {
+        // nur an die Geraete der Person, die bestellt hat (falls es ein passendes Profil gibt)
+        const p = await rest(`profiles?role=eq.auftraggeber&name=ilike.${encodeURIComponent(o.orderer.replace(/[%_*]/g, ""))}&select=id`);
+        if (p.length) profiles = p.map((x) => x.id);
+      } else if (type !== "new" && o.courier_profile_id) {
+        profiles = [o.courier_profile_id];
+      }
+      subs = await targets(role, profiles);
       opts = { ttl: type === "new" ? 6 * 3600 : 24 * 3600, urgency: type === "new" ? "high" : "normal" };
     }
     const results = await Promise.all((subs || []).map((s) => sendOne(s, msg, vapid, opts)));

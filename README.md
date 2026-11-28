@@ -8,6 +8,13 @@ liefert ab und wird bewertet.
 - **Push:** echter Web Push (RFC 8291 + VAPID), ohne externe Bibliotheken
 - Ohne Server-Konfiguration läuft die App im **Demo-Modus** (nur lokal)
 
+## Neu in Version 2
+- **Profile & verknüpfte Geräte:** Jede Person hat ein Profil (z. B. „Oskar“, „Mama“). Weitere Geräte verbindet man
+  unter Mehr → „Gerät verknüpfen“ (6-stelliger Code + QR, 10 Min. gültig). Push geht an alle Geräte des Profils.
+  Abgesichert über Geräte-Token (nur als Hash gespeichert) und Server-Funktionen; Tabellen sind per RLS gesperrt.
+- **Trinkgeld:** Nur zum Mitschreiben – das Geld gibt es in bar. Kassenbuch, Teilbeträge, Statistik, Abzeichen.
+- Datenbank-Änderungen: `supabase/migration_002_profile_tips.sql` (`python tools/run_sql.py <datei>`).
+
 ## Server einrichten (einmalig, ca. 5 Minuten)
 
 1. Auf https://supabase.com kostenlos registrieren → **New project** (Region z. B. Frankfurt).

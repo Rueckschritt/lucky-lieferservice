@@ -41,6 +41,21 @@ def call(method, path, token, body=None, content_type="application/json", raw=No
         raise RuntimeError(f"{method} {path} -> {e.code}: {e.read().decode()[:400]}")
 
 
+def deploy_function(ref, token):
+    code = open(os.path.join(ROOT, "supabase", "functions", "send-push", "index.ts"), "rb").read()
+    boundary = uuid.uuid4().hex
+    meta = json.dumps({"entrypoint_path": "index.ts", "name": "send-push", "verify_jwt": False}).encode()
+    body = (
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n".encode()
+        + meta
+        + f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"index.ts\"\r\nContent-Type: application/typescript\r\n\r\n".encode()
+        + code
+        + f"\r\n--{boundary}--\r\n".encode()
+    )
+    return call("POST", f"/projects/{ref}/functions/deploy?slug=send-push", token,
+                content_type=f"multipart/form-data; boundary={boundary}", raw=body)
+
+
 def load_env():
     """Liest SUPABASE_PROJECT_REF / SUPABASE_ACCESS_TOKEN aus der Datei .env (falls vorhanden)."""
     path = os.path.join(ROOT, ".env")
@@ -67,8 +82,9 @@ def main():
     token = os.environ.get("SUPABASE_ACCESS_TOKEN") or getpass.getpass("Access Token (sbp_…, wird nicht angezeigt): ").strip()
 
     print("1/4 Datenbank-Schema …")
-    sql = open(os.path.join(ROOT, "supabase", "schema.sql"), encoding="utf-8").read()
-    call("POST", f"/projects/{ref}/database/query", token, {"query": sql})
+    for f in ("schema.sql", "migration_002_profile_tips.sql"):
+        sql = open(os.path.join(ROOT, "supabase", f), encoding="utf-8").read()
+        call("POST", f"/projects/{ref}/database/query", token, {"query": sql})
     print("    ✓ Tabellen, Regeln und Echtzeit eingerichtet")
 
     print("2/4 VAPID-Schlüssel …")
@@ -86,18 +102,7 @@ def main():
     print("    ✓ Secrets gespeichert")
 
     print("3/4 Edge Function send-push …")
-    code = open(os.path.join(ROOT, "supabase", "functions", "send-push", "index.ts"), "rb").read()
-    boundary = uuid.uuid4().hex
-    meta = json.dumps({"entrypoint_path": "index.ts", "name": "send-push", "verify_jwt": False}).encode()
-    body = (
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n".encode()
-        + meta
-        + f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"index.ts\"\r\nContent-Type: application/typescript\r\n\r\n".encode()
-        + code
-        + f"\r\n--{boundary}--\r\n".encode()
-    )
-    call("POST", f"/projects/{ref}/functions/deploy?slug=send-push", token,
-         content_type=f"multipart/form-data; boundary={boundary}", raw=body)
+    deploy_function(ref, token)
     print("    ✓ Funktion hochgeladen")
 
     print("4/4 config.js …")

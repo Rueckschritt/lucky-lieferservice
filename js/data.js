@@ -93,6 +93,13 @@ class DemoBackend {
   }
   onNotify(cb) { this.notifyListeners.add(cb); }
   async testPush() { return { demo: true }; }
+  // Profile & Trinkgeld gibt es nur mit Server
+  async rpc() { throw new Error("Im Demo-Modus nicht verfügbar – dafür braucht es den Server."); }
+  async listTips() { return []; }
+  async listProfiles() { return []; }
+  onTips() {}
+  onProfiles() {}
+  async notifyTip() { return { demo: true }; }
 }
 
 // ------------------------------------------------------------------ Supabase
@@ -102,7 +109,38 @@ class SupabaseBackend {
     this.listeners = new Set();
     this.settingsListeners = new Set();
     this.statusListeners = new Set();
+    this.tipListeners = new Set();
+    this.profileListeners = new Set();
     this.status = "connecting";
+    this.token = null; // Geraete-Token (verknuepftes Profil)
+  }
+  /** Sichere Server-Funktion aufrufen. Fehler behalten den Code (z. B. 28000 = Geraet nicht verknuepft) */
+  async rpc(name, args = {}) {
+    const { data, error } = await this.sb.rpc(name, args);
+    if (error) {
+      const e = new Error(error.message || "Serverfehler");
+      e.code = error.code;
+      throw e;
+    }
+    return data;
+  }
+  async listTips() {
+    return this._check(await this.sb.from("tips").select("*").order("created_at", { ascending: false }).limit(2000));
+  }
+  async listProfiles() {
+    return this._check(await this.sb.from("profiles").select("*").order("created_at"));
+  }
+  onTips(cb) { this.tipListeners.add(cb); }
+  onProfiles(cb) { this.profileListeners.add(cb); }
+  async notifyTip(tip) {
+    try {
+      const { data, error } = await this.sb.functions.invoke("send-push", { body: { type: "tip", tipId: tip.id } });
+      if (error) throw error;
+      return data;
+    } catch (e) {
+      console.warn("Push-Versand fehlgeschlagen", e);
+      return { error: String(e?.message || e) };
+    }
   }
   _setStatus(s) {
     this.status = s;
@@ -121,6 +159,12 @@ class SupabaseBackend {
       .channel("lucky-live")
       .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, (p) => {
         if (p.new && p.new.id) this.listeners.forEach((cb) => cb(p.new));
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "tips" }, (p) => {
+        if (p.new && p.new.id) this.tipListeners.forEach((cb) => cb(p.new));
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, (p) => {
+        this.profileListeners.forEach((cb) => cb(p.new));
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "app_settings" }, (p) => {
         if (p.new?.key === "family") this.settingsListeners.forEach((cb) => cb({ ...DEFAULT_SETTINGS, ...p.new.value }));
@@ -160,6 +204,10 @@ class SupabaseBackend {
   }
   onSettings(cb) { this.settingsListeners.add(cb); }
   async registerPush(sub, role, device) {
+    if (this.token) {
+      await this.rpc("register_push_device", { p_token: this.token, p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth });
+      return true;
+    }
     this._check(await this.sb.rpc("register_push", {
       p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth, p_role: role, p_device: device,
     }));

@@ -58,6 +58,28 @@ export function confetti({ x = innerWidth / 2, y = innerHeight / 2, count = 160,
   raf = requestAnimationFrame(tick);
 }
 
+// ------------------------------------------------------------ Muenzregen
+export function coins({ x = innerWidth / 2, y = innerHeight * 0.35, count = 26 } = {}) {
+  if (reduceMotion) return;
+  for (let i = 0; i < count; i++) {
+    const c = document.createElement("span");
+    c.className = "coin";
+    c.textContent = "€";
+    const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.2;
+    const v = 120 + Math.random() * 220;
+    c.style.left = x + "px";
+    c.style.top = y + "px";
+    c.style.setProperty("--dx", Math.cos(a) * v + "px");
+    c.style.setProperty("--up", Math.sin(a) * v + "px");
+    c.style.setProperty("--fall", innerHeight - y + 80 + "px");
+    c.style.setProperty("--rot", (Math.random() - 0.5) * 1080 + "deg");
+    c.style.setProperty("--s", 0.7 + Math.random() * 0.7);
+    c.style.animationDelay = Math.random() * 250 + "ms";
+    document.body.appendChild(c);
+    setTimeout(() => c.remove(), 2200);
+  }
+}
+
 // ------------------------------------------------------------ Funkeln
 export function sparkle(el, n = 14) {
   if (reduceMotion || !el) return;
@@ -107,6 +129,10 @@ const SOUNDS = {
   alarm: () => { for (let i = 0; i < 3; i++) { tone(880, i * 0.28, 0.14, { type: "square", gain: 0.08 }); tone(1175, i * 0.28 + 0.14, 0.14, { type: "square", gain: 0.08 }); } },
   geliefert: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.09, 0.35, { type: "triangle", gain: 0.16 })); tone(1568, 0.4, 0.7, { gain: 0.1 }); },
   stern: () => { [1568, 2093, 2637].forEach((f, i) => tone(f, i * 0.07, 0.3, { gain: 0.07 })); },
+  kasse: () => {
+    tone(2637, 0, 0.12, { type: "triangle", gain: 0.12 }); tone(3136, 0.06, 0.4, { type: "triangle", gain: 0.1 });
+    for (let i = 0; i < 6; i++) tone(1800 + Math.random() * 1600, 0.18 + i * 0.05, 0.12, { gain: 0.05 });
+  },
   klick: () => tone(1200, 0, 0.05, { type: "triangle", gain: 0.05, slide: 0.6 }),
   status: () => { tone(784, 0, 0.18, { type: "triangle" }); tone(1047, 0.1, 0.3, { type: "triangle", gain: 0.12 }); },
 };

@@ -1,12 +1,13 @@
 // Lucky Industries Lieferservice – Haupt-App
 import { createBackend } from "./data.js";
 import { CATEGORIES, CAT, ICONS, UI, defaults, titleFor, summarize, detailChips, PRIORITIES, STATUS } from "./catalog.js";
-import { confetti, sparkle, play, unlockAudio, vibrate } from "./effects.js";
+import { confetti, sparkle, play, unlockAudio, vibrate, coins } from "./effects.js";
 import { platform, registerSW, enablePush, refreshPush, disablePush, permission, currentSubscription, localNotify } from "./push.js";
 import { computeStats, onTime, duration } from "./stats.js";
 import { buildMessage, orderNo, mmss, TARGET } from "./messages.js";
+import { euro, parseEuro, tipStatus, openCents, computeTipStats } from "./tips.js";
 
-const VERSION = "1.0.0";
+const VERSION = "2.0.0";
 const backend = createBackend();
 window.__lucky = { backend }; // fuer Tests in der Konsole
 
@@ -53,6 +54,16 @@ function guessDevice() {
   const b = /Edg\//.test(ua) ? "Edge" : /Chrome/.test(ua) ? "Chrome" : /Firefox/.test(ua) ? "Firefox" : "Browser";
   return /Mac/.test(ua) ? `Mac (${b})` : `PC (${b})`;
 }
+function deviceKind() {
+  const ua = navigator.userAgent;
+  if (/iPhone/.test(ua)) return "iphone";
+  if (/iPad/.test(ua) || platform.iOS) return "ipad";
+  if (/Android/.test(ua)) return "android";
+  if (/Mac/.test(ua)) return "mac";
+  if (/Windows/.test(ua)) return "windows";
+  return "pc";
+}
+const deviceIcon = (kind) => UI["dev_" + kind] || UI.dev_pc;
 async function sha256(text) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -77,6 +88,12 @@ const state = {
   drafts: {},
   installPrompt: null,
   devices: null,
+  // Profil dieses Geraets (Server-Modus): { token, device, profile }
+  session: (() => { try { return JSON.parse(LS.get("session")); } catch { return null; } })(),
+  tips: new Map(),
+  profiles: [],
+  tipFilter: "alle",
+  tipChart: "woche",
   pauseLine: pick([
     "Zeit für einen Snack. Für sich selbst, ausnahmsweise.",
     "Die Lieferbox ist leer. Füße hoch!",
@@ -90,6 +107,11 @@ const OPEN = ["angefordert", "angenommen", "unterwegs"];
 const ordersArr = () => [...state.orders.values()].sort((a, b) => b.id - a.id);
 const openOrders = () => ordersArr().filter((o) => OPEN.includes(o.status));
 const unrated = () => ordersArr().filter((o) => o.status === "abgeliefert" && o.rating == null);
+const tipsArr = () => [...state.tips.values()].sort((a, b) => new Date(b.created_at) - new Date(a.created_at) || b.id - a.id);
+const myProfile = () => state.session?.profile || null;
+const serverMode = () => backend.mode !== "demo";
+/** Trinkgeld, das den Lieferanten dieses Geraets betrifft (Lieferant: nur eigenes) */
+const myTips = () => tipsArr().filter((t) => state.role !== "lieferant" || !myProfile() || t.to_profile_id === myProfile().id);
 
 function newForm() {
   const cat = state.form?.cat || "kaffee";
@@ -101,21 +123,24 @@ function newForm() {
     custom: false,
     customMin: "",
     prio: "normal",
-    orderer: state.me && state.settings.names.includes(state.me) ? state.me : state.settings.names[0] || "Mama",
+    orderer: [myProfile()?.role === "auftraggeber" ? myProfile().name : null, state.me].find((n) => n && state.settings.names.includes(n)) || state.settings.names[0] || "Mama",
   };
 }
 
 // ------------------------------------------------------------------ Tabs
+const tabsFor = (r) => (TABS[r] || []).filter((t) => !t.server || serverMode());
 const TABS = {
   auftraggeber: [
     { id: "bestellen", label: "Bestellen", icon: UI.plus },
     { id: "aktiv", label: "Live", icon: UI.box, badge: () => openOrders().length + unrated().length },
     { id: "verlauf", label: "Verlauf", icon: UI.history },
+    { id: "trinkgeld", label: "Trinkgeld", icon: UI.coin, server: true },
     { id: "statistik", label: "Lieferant", icon: UI.trophy },
     { id: "einstellungen", label: "Mehr", icon: UI.settings },
   ],
   lieferant: [
     { id: "auftraege", label: "Aufträge", icon: UI.box, badge: () => openOrders().length },
+    { id: "trinkgeld", label: "Trinkgeld", icon: UI.coin, server: true, badge: () => myTips().filter((t) => tipStatus(t) !== "ausgezahlt").length },
     { id: "statistik", label: "Statistik", icon: UI.stats },
     { id: "verlauf", label: "Verlauf", icon: UI.history },
     { id: "einstellungen", label: "Mehr", icon: UI.settings },
@@ -126,20 +151,23 @@ function renderShell() {
   const app = $("#app");
   app.dataset.role = state.role || "";
   const roleLabel = state.role === "lieferant" ? "Lieferant" : "Auftraggeber";
-  $("#role-pill").innerHTML = state.role ? `${state.role === "lieferant" ? "🛵" : "👑"}<span> ${roleLabel}</span>` : "";
+  $("#role-pill").innerHTML = state.role ? `${state.role === "lieferant" ? "🛵" : "👑"}<span> ${esc(myProfile()?.name || roleLabel)}</span>` : "";
+  $("#tabs").dataset.n = tabsFor(state.role).length;
   renderConn();
   renderTabs();
   renderInstallBanner();
 }
 
 function renderTabs() {
-  const tabs = TABS[state.role] || [];
+  const tabs = tabsFor(state.role) || [];
   $("#tabs").innerHTML = tabs.map((t) => {
     const n = t.badge ? t.badge() : 0;
     return `<button class="tab ${state.tab === t.id ? "active" : ""}" data-action="tab" data-tab="${t.id}" aria-label="${t.label}">
       <span class="tab-icon">${t.icon}${n ? `<b class="tab-badge">${n}</b>` : ""}</span><span class="tab-label">${t.label}</span></button>`;
   }).join("") + (tabs.length ? `<span class="tab-glider"></span>` : "");
   moveGlider();
+  requestAnimationFrame(moveGlider);
+  setTimeout(moveGlider, 300);
 }
 function moveGlider() {
   const act = $("#tabs .tab.active");
@@ -151,7 +179,7 @@ function moveGlider() {
   g.style.height = vertical ? act.offsetHeight + "px" : "";
 }
 function updateBadges() {
-  const tabs = TABS[state.role] || [];
+  const tabs = tabsFor(state.role) || [];
   for (const t of tabs) {
     if (!t.badge) continue;
     const n = t.badge();
@@ -204,6 +232,7 @@ const VIEWS = {
   auftraege: { mount: mountLiveList, update: updateLiveList },
   verlauf: { mount: mountHistory, update: updateHistory },
   statistik: { mount: mountStats, update: updateStats },
+  trinkgeld: { mount: mountTips, update: updateTips },
   einstellungen: { mount: mountSettings, update: updateSettings },
 };
 
@@ -270,7 +299,13 @@ const QUICK = ["Perfekt! 👌", "Superschnell ⚡", "Mit Liebe gemacht ❤️", 
 
 function actionsHTML(o, readonly) {
   if (readonly) {
-    return o.rating != null ? `<div class="oc-rated">${starsHTML(o.rating)}${o.rating_comment ? `<p>„${esc(o.rating_comment)}“</p>` : ""}</div>` : "";
+    const tips = tipsArr().filter((t) => t.order_id === o.id);
+    const tipSum = tips.reduce((a, t) => a + t.amount_cents, 0);
+    const canTip = serverMode() && state.role === "auftraggeber" && o.status === "abgeliefert";
+    const rated = o.rating != null ? `${starsHTML(o.rating)}${o.rating_comment ? `<p>„${esc(o.rating_comment)}“</p>` : ""}` : "";
+    const tipLine = tipSum ? `<span class="tip-pill">💰 ${euro(tipSum)} Trinkgeld${tips.every((t) => tipStatus(t) === "ausgezahlt") ? " · erhalten ✅" : ""}</span>` : "";
+    if (!rated && !tipLine && !canTip) return "";
+    return `<div class="oc-rated">${rated}<div class="oc-tiprow">${tipLine}${canTip ? `<button class="btn btn-ghost btn-sm" data-action="tip-later" data-id="${o.id}">💰 ${tipSum ? "Mehr " : ""}Trinkgeld geben</button>` : ""}</div></div>`;
   }
   const id = o.id;
   if (state.role === "lieferant") {
@@ -297,10 +332,48 @@ function actionsHTML(o, readonly) {
       <p class="rate-label">${RATE_LABELS[d.stars]}</p>
       <div class="quick">${QUICK.map((q) => `<button class="chip chip-sm" data-action="quick" data-id="${id}" data-text="${esc(q)}">${q}</button>`).join("")}</div>
       <textarea class="input" rows="2" data-draft="${id}" maxlength="200" placeholder="Kommentar (optional)">${esc(d.comment)}</textarea>
+      ${serverMode() ? tipPickerHTML(String(id)) : ""}
       <button class="btn btn-gold btn-lg" data-action="rate" data-id="${id}" ${d.stars ? "" : "disabled"}>Bewertung abschicken</button>
     </div>`;
   }
   return actionsHTML(o, true);
+}
+
+
+// ------------------------------------------------------------------ Trinkgeld-Auswahl (Bewertung & spaeter)
+const TIP_PRESETS = [50, 100, 200, 500];
+function tipDraft(key) {
+  return (state.drafts["tip:" + key] ||= { cents: 0, custom: false, customText: "", note: "" });
+}
+function tipPickerHTML(key) {
+  const t = tipDraft(key);
+  return `<div class="tip-picker" data-tipkey="${esc(key)}">
+    <p class="tp-title">💰 Trinkgeld? <small>optional</small></p>
+    <div class="tp-chips">
+      <button type="button" class="chip coin-chip ${!t.custom && !t.cents ? "on" : ""}" data-action="tip-amt" data-key="${esc(key)}" data-cents="0">Keins</button>
+      ${TIP_PRESETS.map((c) => `<button type="button" class="chip coin-chip ${!t.custom && t.cents === c ? "on" : ""}" data-action="tip-amt" data-key="${esc(key)}" data-cents="${c}"><i class="mini-coin"></i>${euro(c).replace(",00", "")}</button>`).join("")}
+      <button type="button" class="chip coin-chip ${t.custom ? "on" : ""}" data-action="tip-amt" data-key="${esc(key)}" data-cents="custom">Eigener</button>
+    </div>
+    <div class="tp-custom" ${t.custom ? "" : "hidden"}><input class="input" inputmode="decimal" placeholder="Betrag, z. B. 3,50" data-tipcustom="${esc(key)}" value="${esc(t.customText)}"><span>€</span></div>
+    <input class="input tp-note" maxlength="120" placeholder="Notiz zum Trinkgeld (z. B. „Super schnell!“)" data-tipnote="${esc(key)}" value="${esc(t.note)}" ${t.cents || t.custom ? "" : "hidden"}>
+    <p class="cash-hint">💵 Nur zum Mitschreiben – das Geld gibt es in bar.</p>
+  </div>`;
+}
+function tipDraftCents(key) {
+  const t = tipDraft(key);
+  return t.custom ? parseEuro(t.customText) : t.cents || null;
+}
+
+async function giveTip(orderId, key) {
+  const cents = tipDraftCents(key);
+  if (!cents) return null;
+  if (cents > 100000) throw new Error("Maximal 1.000 € pro Trinkgeld.");
+  const t = tipDraft(key);
+  const tip = await backend.rpc("tip_add", { p_token: state.session?.token, p_order_id: orderId, p_amount_cents: cents, p_note: t.note || null });
+  delete state.drafts["tip:" + key];
+  state.tips.set(tip.id, tip);
+  backend.notifyTip(tip);
+  return tip;
 }
 
 function orderCardHTML(o, readonly = false) {
@@ -648,12 +721,13 @@ function mountStats(view) {
 function updateStats() {
   const body = $("#stats-body");
   if (!body || !state.loaded) return;
-  const s = computeStats(state.orders.values());
-  const key = JSON.stringify([s.deliveredCount, s.ratedCount, s.avg, s.streak, s.openCount]);
+  const s = allStats();
+  const ts = s.tipStats;
+  const key = JSON.stringify([s.deliveredCount, s.ratedCount, s.avg, s.streak, s.openCount, ts.total, ts.received, ts.count, state.tipChart]);
   if (key === lastStatsKey) return;
   lastStatsKey = key;
   if (!s.deliveredCount) {
-    body.innerHTML = `<div class="empty"><div class="empty-art">🏆</div><h2>Noch keine Lieferungen</h2><p>Die Statistik wartet auf ihren ersten Helden.</p></div>${badgesHTML(s)}`;
+    body.innerHTML = `<div class="empty"><div class="empty-art">🏆</div><h2>Noch keine Lieferungen</h2><p>Die Statistik wartet auf ihren ersten Helden.</p></div>${serverMode() && ts.count ? tipStatsHTML(ts) : ""}${badgesHTML(s)}`;
     return;
   }
   const pct = Math.round((s.onTimeCount / s.deliveredCount) * 100);
@@ -688,9 +762,32 @@ function updateStats() {
       <h3 class="card-title">Kundschaft</h3>
       <ul class="people">${people.map(([n, p]) => `<li><span class="avatar">${esc(n.slice(0, 1))}</span><b>${esc(n)}</b><span class="muted">${p.count}×</span>${p.rated ? `<span class="pp-avg">Ø ${fmtNum(p.sum / p.rated)} ⭐</span>` : ""}</li>`).join("")}</ul>
     </div>
+    ${serverMode() ? tipStatsHTML(ts) : ""}
   </div>
   ${badgesHTML(s)}`;
   countUp(body);
+}
+
+function allStats() {
+  const s = computeStats(state.orders.values());
+  s.tipStats = computeTipStats(myTips());
+  if (serverMode()) s.achievements = [...s.achievements, ...s.tipStats.achievements];
+  return s;
+}
+
+function tipStatsHTML(ts) {
+  const rows = state.tipChart === "monat" ? ts.months : ts.weeks;
+  const max = Math.max(1, ...rows.map((r) => r.cents));
+  return `<div class="card tip-stats">
+    <h3 class="card-title">${UI.coin} Trinkgeld
+      <span class="seg-mini">${[["woche", "Woche"], ["monat", "Monat"]].map(([id, l]) => `<button class="chip chip-sm ${state.tipChart === id ? "on" : ""}" data-action="tchart" data-value="${id}">${l}</button>`).join("")}</span></h3>
+    <div class="tip-bars">${rows.map((r) => `<div class="tb-col" title="${esc(r.label)}: ${euro(r.cents)}"><span class="tb-n">${r.cents ? euro(r.cents).replace(",00", "") : ""}</span><i style="--h:${(r.cents / max) * 100}%"></i><small>${esc(r.short)}</small></div>`).join("")}</div>
+    <div class="tip-facts">
+      <div><small>Gesamt</small><b>${euro(ts.total)}</b></div>
+      <div><small>Bester Tag</small><b>${ts.bestDay ? euro(ts.bestDay.cents) : "–"}</b>${ts.bestDay ? `<span>${ts.bestDay.date.toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "short" })}</span>` : ""}</div>
+      <div><small>Größtes Trinkgeld</small><b>${ts.biggest ? euro(ts.biggest.amount_cents) : "–"}</b>${ts.biggest ? `<span>von ${esc(ts.biggest.from_name)}</span>` : ""}</div>
+    </div>
+  </div>`;
 }
 
 function badgesHTML(s) {
@@ -698,7 +795,7 @@ function badgesHTML(s) {
   return `<div class="card badges-card"><h3 class="card-title">Abzeichen <small>${n} / ${s.achievements.length}</small></h3>
     <div class="badges">${s.achievements.map((a) => `<div class="ach ${a.unlocked ? "unlocked" : ""}" title="${esc(a.desc)}">
       <span class="ach-emoji">${a.emoji}</span><b>${a.title}</b><small>${a.desc}</small>
-      ${a.unlocked ? `<span class="ach-check">✓</span>` : `<span class="ach-prog"><i style="--w:${(a.cur / a.goal) * 100}%"></i></span><small class="ach-num">${a.cur}/${a.goal}</small>`}
+      ${a.unlocked ? `<span class="ach-check">✓</span>` : `<span class="ach-prog"><i style="--w:${(a.cur / a.goal) * 100}%"></i></span><small class="ach-num">${a.fmt === "euro" ? `${euro(a.cur)} / ${euro(a.goal)}` : `${a.cur}/${a.goal}`}</small>`}
     </div>`).join("")}</div></div>`;
 }
 
@@ -718,6 +815,489 @@ function countUp(root) {
   }
 }
 
+
+// ------------------------------------------------------------------ Trinkgeld / Kassenbuch
+function ledgerRowHTML(t) {
+  const st = tipStatus(t);
+  const isL = state.role === "lieferant";
+  const mine = isL && myProfile() && t.to_profile_id === myProfile().id;
+  const d = new Date(t.created_at);
+  return `<li class="lg-row st-${st}" data-tip="${t.id}">
+    <span class="lg-date"><b>${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })}</b><small>${fmtTime(t.created_at)}</small></span>
+    <span class="lg-what">
+      <b>${t.order_id ? `<button class="lg-order" data-action="open-order" data-id="${t.order_id}">${orderNo(t.order_id)}</button>` : "—"} <span class="lg-flow">${esc(t.from_name)} → ${esc(t.to_name)}</span></b>
+      ${t.note ? `<small class="lg-note">„${esc(t.note)}“</small>` : ""}
+      ${st === "teilweise" ? `<small class="lg-part">${euro(t.paid_cents)} von ${euro(t.amount_cents)} erhalten</small>` : ""}
+    </span>
+    <span class="lg-amt">${euro(t.amount_cents)}</span>
+    <span class="lg-stamp stamp-${st}">${{ offen: "Offen", teilweise: "Teilweise", ausgezahlt: "Erhalten" }[st]}</span>
+    ${mine && st !== "ausgezahlt" ? `<button class="btn btn-primary btn-xs lg-btn" data-action="tip-receive" data-id="${t.id}">In bar erhalten ✅</button>` : ""}
+  </li>`;
+}
+
+function mountTips(view) {
+  const isL = state.role === "lieferant";
+  view.innerHTML = `<section class="page tips-page">
+    <div class="page-head"><div><p class="eyebrow">Kassenbuch</p><h1>Trinkgeld</h1></div>
+      ${isL ? "" : `<button class="btn btn-gold" data-action="tip-later">💰 Trinkgeld geben</button>`}</div>
+    <div class="cash-banner"><span class="cb-icon">💵</span><div><b>Nur zum Mitschreiben – das Geld gibt es in bar.</b><small>Hier wird kein echtes Geld überwiesen. Die App merkt sich nur, was versprochen und was schon bar übergeben wurde.</small></div></div>
+    <div id="tips-top"></div>
+    <div class="card ledger">
+      <div class="lg-head"><div><b>KASSENBUCH</b><small>Lucky Industries · Trinkgeld</small></div>
+        <div class="seg-chips lg-filter">${[["alle", "Alle"], ["offen", "Offen"], ["ausgezahlt", "Erhalten"]].map(([id, l]) => `<button class="chip chip-sm ${state.tipFilter === id ? "on" : ""}" data-action="tfilter" data-value="${id}">${l}</button>`).join("")}</div>
+      </div>
+      <ul class="lg-list" id="tips-list">${state.loaded ? "" : skeleton(1)}</ul>
+      <div class="lg-foot" id="tips-foot"></div>
+    </div>
+  </section>`;
+  updateTips();
+}
+
+function updateTips() {
+  const list = $("#tips-list");
+  if (!list || !state.loaded) return;
+  const isL = state.role === "lieferant";
+  const tips = myTips();
+  const s = computeTipStats(tips);
+  const top = $("#tips-top");
+  if (isL) {
+    top.innerHTML = `<div class="tip-tiles">
+      <div class="card tip-tile open"><small>Offen</small><b>${euro(s.open)}</b><span>versprochen, noch nicht bar</span></div>
+      <div class="card tip-tile got"><small>Bekommen</small><b>${euro(s.received)}</b><span>schon in bar erhalten</span></div>
+      <div class="card tip-tile total"><small>Gesamt verdient</small><b>${euro(s.total)}</b><span>${s.count} ${s.count === 1 ? "Trinkgeld" : "Trinkgelder"}</span></div>
+    </div>
+    ${s.open ? `<div class="tip-actions"><button class="btn btn-primary" data-action="tip-all">Alle offenen als erhalten markieren ✅</button><button class="btn btn-ghost" data-action="tip-cash">Bar-Betrag eintragen…</button></div>` : ""}`;
+  } else {
+    const byTo = {};
+    for (const t of tips) (byTo[t.to_name] ||= []).push(t);
+    const names = Object.keys(byTo);
+    top.innerHTML = names.length ? `<div class="tip-tiles">${names.map((n) => {
+      const x = computeTipStats(byTo[n]);
+      return `<div class="card tip-tile ${x.open ? "open" : "got"}"><small>${esc(n)} · noch offen</small><b>${euro(x.open)}</b><span>bekommen ${euro(x.received)} von ${euro(x.total)}</span></div>`;
+    }).join("")}</div>` : "";
+  }
+  let rows = tips;
+  if (state.tipFilter === "offen") rows = rows.filter((t) => tipStatus(t) !== "ausgezahlt");
+  if (state.tipFilter === "ausgezahlt") rows = rows.filter((t) => tipStatus(t) === "ausgezahlt");
+  list.innerHTML = rows.length ? rows.map(ledgerRowHTML).join("")
+    : `<li class="empty lg-empty"><div class="empty-art">🪙</div><h2>${tips.length ? "Nichts in diesem Filter" : "Noch kein Trinkgeld"}</h2><p>${isL ? "Pünktlich liefern, Sterne sammeln – das Sparschwein wartet." : "Nach einer guten Lieferung kannst du beim Bewerten Trinkgeld geben."}</p></li>`;
+  $("#tips-foot").innerHTML = tips.length ? `<span>Summe offen <b>${euro(s.open)}</b></span><span>Erhalten <b>${euro(s.received)}</b></span><span>Gesamt <b>${euro(s.total)}</b></span>` : "";
+}
+
+function showTipDialog(orderId = null) {
+  const delivered = ordersArr().filter((o) => o.status === "abgeliefert").slice(0, 25);
+  if (!delivered.length) return toast("Noch keine Lieferung", "Trinkgeld gibt es nach dem Abliefern.", { icon: "📦" });
+  let sel = orderId ? Number(orderId) : delivered[0].id;
+  const key = "dlg";
+  delete state.drafts["tip:" + key];
+  const m = openModal(`<div class="tip-dialog">
+    <div class="td-coin">€</div>
+    <h2>Trinkgeld geben</h2>
+    <p class="muted">Für welche Lieferung?</p>
+    <div class="td-orders">${delivered.map((o) => `<button type="button" class="td-order ${o.id === sel ? "on" : ""}" data-oid="${o.id}"><span class="h-icon cat-${esc(o.category)}">${ICONS[o.category] || ICONS.sonstiges}</span><span><b>${esc(o.title)}</b><small>${orderNo(o.id)} · ${esc(o.orderer)} · ${fmtDate(o.delivered_at)}</small></span></button>`).join("")}</div>
+    ${tipPickerHTML(key)}
+    <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">Abbrechen</button><button class="btn btn-gold" id="td-go">💰 Trinkgeld geben</button></div>
+  </div>`, { cls: "tip-modal" });
+  $$(".td-order", m).forEach((b) => (b.onclick = () => { sel = Number(b.dataset.oid); $$(".td-order", m).forEach((x) => x.classList.toggle("on", x === b)); }));
+  $(".td-order.on", m)?.scrollIntoView({ block: "nearest" });
+  $("#td-go", m).onclick = async (e) => {
+    const btn = e.currentTarget;
+    if (!tipDraftCents(key)) return toast("Betrag wählen", "Bitte einen Betrag antippen oder eingeben.", { tone: "red", icon: "💰" });
+    btn.disabled = true;
+    try {
+      const tip = await giveTip(sel, key);
+      const r = btn.getBoundingClientRect();
+      coins({ x: r.left + r.width / 2, y: r.top });
+      play("kasse", state.sound);
+      closeModal(m);
+      toast(`${euro(tip.amount_cents)} Trinkgeld vergeben`, `${orderNo(sel)} – ${tip.to_name} wird benachrichtigt.`, { icon: "💰", tone: "green" });
+      updateView();
+    } catch (err) {
+      btn.disabled = false;
+      toast("Trinkgeld nicht gespeichert", err.message, { tone: "red", icon: "⚠️" });
+    }
+  };
+}
+
+function showCashDialog() {
+  const tips = myTips().filter((t) => tipStatus(t) !== "ausgezahlt");
+  const givers = [...new Set(tips.map((t) => t.from_name))];
+  const total = tips.reduce((a, t) => a + openCents(t), 0);
+  const m = openModal(`<div class="cash-dialog">
+    <div class="td-coin">💵</div>
+    <h2>Bar-Betrag eintragen</h2>
+    <p class="muted">Z. B. „Mama hat mir 5 € gegeben“. Der Betrag wird von den offenen Trinkgeldern abgezogen – älteste zuerst.</p>
+    <label class="field"><span class="f-label">Von wem?</span><select class="input select" id="cd-from"><option value="">Egal / alle</option>${givers.map((g) => `<option>${esc(g)}</option>`).join("")}</select></label>
+    <label class="field"><span class="f-label">Betrag <b class="f-val" id="cd-max">max. ${euro(total)}</b></span><input class="input" id="cd-amt" inputmode="decimal" placeholder="z. B. 5"></label>
+    <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">Abbrechen</button><button class="btn btn-gold" id="cd-go">Eintragen ✅</button></div>
+  </div>`, { cls: "small" });
+  const from = $("#cd-from", m);
+  from.onchange = () => {
+    const max = tips.filter((t) => !from.value || t.from_name === from.value).reduce((a, t) => a + openCents(t), 0);
+    $("#cd-max", m).textContent = "max. " + euro(max);
+  };
+  setTimeout(() => $("#cd-amt", m).focus(), 60);
+  $("#cd-go", m).onclick = async (e) => {
+    const btn = e.currentTarget;
+    const cents = parseEuro($("#cd-amt", m).value);
+    if (!cents) return toast("Betrag prüfen", "Bitte einen Betrag wie 5 oder 2,50 eingeben.", { tone: "red", icon: "💵" });
+    btn.disabled = true;
+    try {
+      const r = await backend.rpc("tip_cash", { p_token: state.session.token, p_amount_cents: cents, p_from_name: from.value || null });
+      closeModal(m);
+      await reloadTips();
+      coins({ count: 18 });
+      play("kasse", state.sound);
+      toast(`${euro(cents)} als erhalten eingetragen`, `${r.tips} ${r.tips === 1 ? "Trinkgeld" : "Trinkgelder"} aktualisiert.`, { icon: "✅", tone: "green" });
+    } catch (err) {
+      btn.disabled = false;
+      toast("Nicht eingetragen", err.message, { tone: "red", icon: "⚠️" });
+    }
+  };
+}
+
+async function reloadTips() {
+  if (!serverMode()) return;
+  try {
+    const list = await backend.listTips();
+    state.tips = new Map(list.map((t) => [t.id, t]));
+    updateView();
+  } catch (e) { console.warn(e); }
+}
+
+function applyTip(t) {
+  const prev = state.tips.get(t.id);
+  state.tips.set(t.id, t);
+  if (!prev && state.loaded && state.role === "lieferant" && myProfile() && t.to_profile_id === myProfile().id) {
+    coins();
+    confetti({ count: 70 });
+    play("kasse", state.sound);
+    vibrate([60, 40, 60]);
+    toast(`💰 ${t.from_name} hat dir ${euro(t.amount_cents)} Trinkgeld gegeben!`, (t.note ? `„${t.note}“ – ` : "") + "Nur zum Mitschreiben, das Geld gibt es in bar.", { icon: "🪙", tone: "gold", timeout: 9000, action: state.tab !== "trinkgeld" ? { label: "Ansehen", fn: () => setTab("trinkgeld") } : null });
+    checkNewAchievements();
+  } else if (prev && state.role === "auftraggeber" && tipStatus(prev) !== "ausgezahlt" && tipStatus(t) === "ausgezahlt") {
+    toast("Trinkgeld als erhalten markiert", `${t.to_name} hat ${euro(t.amount_cents)}${t.order_id ? ` (${orderNo(t.order_id)})` : ""} in bar bekommen ✅`, { icon: "💵", tone: "green" });
+  }
+  updateView();
+}
+
+// ------------------------------------------------------------------ Profile & verknuepfte Geraete
+function saveSession(sess) {
+  state.session = sess;
+  backend.token = sess?.token || null;
+  if (sess) {
+    LS.set("session", JSON.stringify(sess));
+    state.role = sess.profile.role;
+    LS.set("role", state.role);
+    state.device = sess.device.name;
+    LS.set("device", state.device);
+  } else LS.del("session");
+}
+
+/** Beim Start: Geraet beim Server melden. Ergebnis: "ok" | "removed" | "offline" | "none" */
+let helloRunning = null;
+function helloSession() {
+  helloRunning ||= helloSessionNow().finally(() => { helloRunning = null; });
+  return helloRunning;
+}
+async function helloSessionNow() {
+  if (!serverMode() || !state.session?.token) return "none";
+  const token = state.session.token;
+  backend.token = token;
+  try {
+    const r = await backend.rpc("device_hello", { p_token: token });
+    saveSession({ ...r, token });
+    return "ok";
+  } catch (e) {
+    if (e.code === "28000") {
+      saveSession(null);
+      toast("Dieses Gerät wurde entfernt", "Es ist nicht mehr mit einem Profil verknüpft. Bitte neu einrichten.", { tone: "red", icon: "🔗", timeout: 9000 });
+      return "removed";
+    }
+    return "offline";
+  }
+}
+
+function linkUrl(code) {
+  return `${location.origin}${location.pathname}?link=${code}`;
+}
+
+let qrLib = null;
+async function qrSVG(text) {
+  try {
+    qrLib ||= await import("https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm");
+    const make = qrLib.default || qrLib;
+    const qr = make(0, "M");
+    qr.addData(text);
+    qr.make();
+    const n = qr.getModuleCount();
+    let d = "";
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
+    return `<svg viewBox="-2 -2 ${n + 4} ${n + 4}" class="qr-svg" role="img" aria-label="QR-Code zum Verknüpfen"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" rx="2" fill="#fff8e6"/><path d="${d}" fill="#0a0a0f"/></svg>`;
+  } catch {
+    return `<div class="qr-fallback">QR-Code konnte nicht geladen werden – bitte den Code eintippen.</div>`;
+  }
+}
+
+function showAccountSetup({ step = "welcome", code = "" } = {}) {
+  const legacy = state.role && !state.session;
+  const m = openModal(`<div class="acct" id="acct"></div>`, { cls: "onboard-modal", dismissable: false });
+  const box = $("#acct", m);
+  let role = state.role || null;
+
+  const go = (st, extra = {}) => {
+    box.classList.remove("acct-swap"); void box.offsetWidth; box.classList.add("acct-swap");
+    if (st === "welcome") {
+      box.innerHTML = `<div class="onboard">
+        <div class="ob-logo"><img src="icons/logo.svg" alt="Lucky Industries Logo"><span class="ob-glow"></span></div>
+        <p class="eyebrow">Willkommen bei</p>
+        <h1 class="brand-title">LUCKY INDUSTRIES</h1>
+        <p class="ob-sub">${legacy ? "Neu: Profile & verknüpfte Geräte. Richte dieses Gerät einmal ein 🔗" : "Premium-Lieferservice · seit heute 🍀"}</p>
+        <div class="acct-choices">
+          <button class="role-card" data-go="create"><span class="rc-emoji">✨</span><b>Neues Profil erstellen</b><small>Erstes Gerät einer Person,<br>z. B. „Oskar“ oder „Mama“</small></button>
+          <button class="role-card" data-go="connect"><span class="rc-emoji">🔗</span><b>Mit bestehendem Profil verbinden</b><small>Du hast schon ein Profil auf<br>einem anderen Gerät</small></button>
+        </div>
+        <p class="muted tiny">Den Code zum Verbinden gibt es auf dem anderen Gerät unter Mehr → „Gerät verknüpfen“.</p>
+      </div>`;
+    } else if (st === "create") {
+      const existing = state.profiles.map((p) => `${p.role === "lieferant" ? "🛵" : "👑"} ${esc(p.name)}`).join(" · ");
+      box.innerHTML = `<div class="acct-form">
+        <button class="link-back" data-go="welcome">← Zurück</button>
+        <h2>Neues Profil</h2>
+        <p class="muted">Ein Profil pro Person. Weitere Geräte verbindest du danach mit einem Code.</p>
+        ${existing ? `<p class="acct-existing">Schon vorhanden: ${existing}<br><button class="link-btn" data-go="connect">→ Lieber mit einem davon verbinden</button></p>` : ""}
+        <div class="role-cards">
+          <button class="role-card ${role === "auftraggeber" ? "sel" : ""}" data-role="auftraggeber"><span class="rc-emoji">👑</span><b>Auftraggeber</b><small>bestellt & bewertet</small></button>
+          <button class="role-card ${role === "lieferant" ? "sel" : ""}" data-role="lieferant"><span class="rc-emoji">🛵</span><b>Lieferant</b><small>liefert aus</small></button>
+        </div>
+        <label class="field"><span class="f-label">Name</span><input class="input" id="ac-name" maxlength="30" placeholder="${role === "lieferant" ? "z. B. Oskar" : "z. B. Mama"}" value="${esc(extra.name || (role === "auftraggeber" && legacy ? state.me || "" : ""))}"></label>
+        <label class="field"><span class="f-label">Dieses Gerät heißt</span><input class="input" id="ac-dev" maxlength="40" value="${esc(state.device)}"></label>
+        <button class="btn btn-gold btn-lg acct-go" id="ac-create" ${role ? "" : "disabled"}>Profil erstellen</button>
+      </div>`;
+      $$("[data-role]", box).forEach((b) => (b.onclick = () => {
+        role = b.dataset.role;
+        $$("[data-role]", box).forEach((x) => x.classList.toggle("sel", x === b));
+        $("#ac-name", box).placeholder = role === "lieferant" ? "z. B. Oskar" : "z. B. Mama";
+        $("#ac-create", box).disabled = false;
+      }));
+      $("#ac-create", box).onclick = async (e) => {
+        const btn = e.currentTarget;
+        const name = $("#ac-name", box).value.trim();
+        if (!name) { $("#ac-name", box).focus(); return toast("Name fehlt", "Wie heißt die Person?", { tone: "red", icon: "✍️" }); }
+        let pin = null;
+        if (role === "auftraggeber" && state.settings.pinHash) {
+          const p = await pinDialog("Eltern-PIN", "Für ein Auftraggeber-Profil");
+          if (!p) return;
+          pin = await pinHash(p);
+        }
+        btn.disabled = true; btn.classList.add("loading");
+        try {
+          const r = await backend.rpc("profile_create", { p_name: name, p_role: role, p_device_name: $("#ac-dev", box).value, p_kind: deviceKind(), p_pin_hash: pin });
+          await finish(r, `Profil „${r.profile.name}“ erstellt!`);
+        } catch (err) {
+          btn.disabled = false; btn.classList.remove("loading");
+          toast("Profil nicht erstellt", err.message, { tone: "red", icon: "⚠️", timeout: 9000 });
+        }
+      };
+    } else if (st === "connect") {
+      const canScan = "BarcodeDetector" in window && navigator.mediaDevices?.getUserMedia;
+      box.innerHTML = `<div class="acct-form">
+        <button class="link-back" data-go="welcome">← Zurück</button>
+        <div class="ps-bell link-bell">${UI.link}</div>
+        <h2>Mit Profil verbinden</h2>
+        <p class="muted">Auf einem schon verknüpften Gerät: <b>Mehr → Gerät verknüpfen</b>. Dort steht ein 6-stelliger Code (10 Minuten gültig).</p>
+        <input class="input code-input" id="ac-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" value="${esc(code)}">
+        ${canScan ? `<button class="btn btn-ghost" id="ac-scan">${UI.qr} QR-Code scannen</button><video id="ac-video" class="scan-video" playsinline muted hidden></video>` : ""}
+        <label class="field"><span class="f-label">Dieses Gerät heißt</span><input class="input" id="ac-dev" maxlength="40" value="${esc(state.device)}"></label>
+        <button class="btn btn-gold btn-lg acct-go" id="ac-connect">🔗 Verbinden</button>
+      </div>`;
+      const inp = $("#ac-code", box);
+      setTimeout(() => inp.focus(), 80);
+      inp.oninput = () => { const v = inp.value.replace(/\D/g, "").slice(0, 6); inp.value = v.length > 3 ? v.slice(0, 3) + " " + v.slice(3) : v; };
+      inp.oninput();
+      inp.onkeydown = (e) => { if (e.key === "Enter") $("#ac-connect", box).click(); };
+      $("#ac-connect", box).onclick = async (e) => {
+        const btn = e.currentTarget;
+        const c = inp.value.replace(/\D/g, "");
+        if (c.length !== 6) { box.querySelector(".code-input").classList.add("shake"); setTimeout(() => inp.classList.remove("shake"), 500); return; }
+        btn.disabled = true; btn.classList.add("loading");
+        try {
+          const r = await backend.rpc("link_redeem", { p_code: c, p_device_name: $("#ac-dev", box).value, p_kind: deviceKind() });
+          await finish(r, `Verbunden mit „${r.profile.name}“!`);
+        } catch (err) {
+          btn.disabled = false; btn.classList.remove("loading");
+          inp.classList.add("shake"); setTimeout(() => inp.classList.remove("shake"), 500);
+          toast("Verbinden fehlgeschlagen", err.message, { tone: "red", icon: "🔗", timeout: 8000 });
+        }
+      };
+      if (canScan) $("#ac-scan", box).onclick = () => scanQR($("#ac-video", box), (val) => {
+        const c = (String(val).match(/link=(\d{6})/) || String(val).match(/^(\d{6})$/) || [])[1];
+        if (c) { inp.value = c; inp.oninput(); $("#ac-connect", box).click(); }
+      });
+    }
+    $$("[data-go]", box).forEach((b) => (b.onclick = () => go(b.dataset.go)));
+  };
+
+  const finish = async (r, msg) => {
+    saveSession(r);
+    if (state.role === "auftraggeber") {
+      state.me = r.profile.name; LS.set("me", r.profile.name);
+      if (!state.settings.names.includes(r.profile.name)) state.settings = { ...state.settings, names: [...state.settings.names, r.profile.name] };
+    }
+    closeModal(m);
+    confetti({ count: 110 });
+    play("geliefert", state.sound);
+    toast(msg, `${r.profile.role === "lieferant" ? "🛵 Lieferant" : "👑 Auftraggeber"} · dieses Gerät: ${r.device.name}`, { icon: "🔗", tone: "green" });
+    state.form = null;
+    await setRole(r.profile.role, true);
+    reloadAll();
+  };
+  go(step);
+}
+
+async function scanQR(video, onCode) {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    video.hidden = false;
+    video.srcObject = stream;
+    await video.play();
+    const det = new BarcodeDetector({ formats: ["qr_code"] });
+    const stop = () => { stream.getTracks().forEach((t) => t.stop()); video.hidden = true; };
+    const loop = async () => {
+      if (!video.isConnected) return stop();
+      try {
+        const res = await det.detect(video);
+        if (res[0]) { stop(); onCode(res[0].rawValue); return; }
+      } catch {}
+      requestAnimationFrame(loop);
+    };
+    loop();
+  } catch (e) {
+    toast("Kamera nicht verfügbar", "Bitte den 6-stelligen Code eintippen.", { tone: "red", icon: "📷" });
+  }
+}
+
+async function showLinkModal() {
+  let data;
+  try { data = await backend.rpc("link_create", { p_token: state.session.token }); }
+  catch (e) { return toast("Code konnte nicht erstellt werden", e.message, { tone: "red", icon: "⚠️" }); }
+  const before = (await backend.rpc("my_devices", { p_token: state.session.token }).catch(() => [])).length;
+  const code = data.code;
+  const exp = new Date(data.expires_at).getTime();
+  const m = openModal(`<div class="link-modal">
+    <p class="eyebrow">Gerät verknüpfen</p>
+    <h2>Neues Gerät mit „${esc(myProfile().name)}“ verbinden</h2>
+    <div class="lm-grid">
+      <div class="lm-qr" id="lm-qr"><div class="qr-loading"></div></div>
+      <div class="lm-code">
+        <small>Code</small>
+        <div class="code-digits">${code.split("").map((d, i) => `<span style="animation-delay:${i * 60}ms">${d}</span>`).join("")}</div>
+        <div class="lm-timer"><i id="lm-bar"></i></div>
+        <small id="lm-left">gültig 10:00 Min.</small>
+      </div>
+    </div>
+    <ol class="lm-steps">
+      <li>Auf dem neuen Gerät die App öffnen (iPhone: über das Home-Bildschirm-Icon).</li>
+      <li><b>„Mit bestehendem Profil verbinden“</b> wählen (erscheint beim ersten Öffnen bzw. nach „Abmelden“).</li>
+      <li>Code eintippen – oder den QR-Code mit der Kamera scannen.</li>
+    </ol>
+    <p class="muted tiny">💡 iPhone: Ein mit der Kamera gescannter Link öffnet Safari, nicht die installierte App. Dort also am besten den Code eintippen.</p>
+    <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">Fertig</button></div>
+  </div>`, { cls: "link-modal-wrap" });
+  qrSVG(linkUrl(code)).then((svg) => { const q = $("#lm-qr", m); if (q) q.innerHTML = svg; });
+  const timer = setInterval(async () => {
+    if (!m.isConnected) return clearInterval(timer);
+    const left = (exp - Date.now()) / 1000;
+    $("#lm-left", m).textContent = left > 0 ? `gültig noch ${mmss(left)} Min.` : "abgelaufen";
+    $("#lm-bar", m).style.transform = `scaleX(${Math.max(0, left / 600)})`;
+    if (left <= 0) {
+      clearInterval(timer);
+      m.querySelector(".lm-grid").classList.add("expired");
+      m.querySelector(".modal-actions").insertAdjacentHTML("afterbegin", `<button class="btn btn-gold" id="lm-new">Neuen Code</button>`);
+      $("#lm-new", m).onclick = () => { closeModal(m); showLinkModal(); };
+    }
+  }, 500);
+  // Erkennen, wenn sich das neue Geraet verbunden hat
+  const poll = setInterval(async () => {
+    if (!m.isConnected) return clearInterval(poll);
+    try {
+      const list = await backend.rpc("my_devices", { p_token: state.session.token });
+      if (list.length > before) {
+        clearInterval(poll);
+        const nd = list.filter((d) => !d.is_me).sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+        m.querySelector(".link-modal").innerHTML = `<div class="lm-done"><div class="lm-check">✓</div><h2>Verbunden!</h2><p class="muted">${deviceIcon(nd?.kind)}<b>${esc(nd?.name || "Neues Gerät")}</b> gehört jetzt zu „${esc(myProfile().name)}“.</p><button class="btn btn-gold" data-action="close-modal">Super</button></div>`;
+        confetti({ count: 120 });
+        play("geliefert", state.sound);
+      }
+    } catch {}
+  }, 3000);
+}
+
+async function showDevicesModal() {
+  const m = openModal(`<div class="devices-modal"><p class="eyebrow">Profil „${esc(myProfile().name)}“</p><h2>Meine Geräte</h2><div id="dm-list">${skeleton(1)}</div>
+    <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">Schließen</button><button class="btn btn-gold" id="dm-link">${UI.link} Gerät verknüpfen</button></div></div>`, { cls: "devices-wrap" });
+  $("#dm-link", m).onclick = () => { closeModal(m); showLinkModal(); };
+  const render = async () => {
+    let list;
+    try { list = await backend.rpc("my_devices", { p_token: state.session.token }); }
+    catch (e) { $("#dm-list", m).innerHTML = `<p class="warn-box">${esc(e.message)}</p>`; return; }
+    $("#dm-list", m).innerHTML = `<ul class="dev-list">${list.map((d, i) => `<li class="dev-row ${d.is_me ? "me" : ""}" style="animation-delay:${i * 60}ms">
+      <span class="dev-ico">${deviceIcon(d.kind)}</span>
+      <div class="dev-main"><b>${esc(d.name)} ${d.is_me ? `<span class="me-tag">Dieses Gerät</span>` : ""}</b>
+        <small>${d.is_me ? "jetzt aktiv" : "zuletzt aktiv " + rel(d.last_seen)} · ${d.has_push ? (d.push_enabled ? "🔔 Push an" : "🔕 Push aus") : "Push nicht eingerichtet"}</small></div>
+      <label class="dev-push" title="Push an/aus"><input type="checkbox" class="switch" data-devpush="${d.id}" ${d.push_enabled ? "checked" : ""}></label>
+      <div class="dev-btns"><button class="icon-btn" data-devrename="${d.id}" data-name="${esc(d.name)}" aria-label="Umbenennen">✎</button><button class="icon-btn danger" data-devremove="${d.id}" data-name="${esc(d.name)}" data-me="${d.is_me ? 1 : 0}" aria-label="Entfernen">${UI.x}</button></div>
+    </li>`).join("")}</ul><p class="muted tiny">Push-Nachrichten gehen an alle Geräte mit „Push an“. Auf jedem Gerät muss Push einmal unter Mehr → Benachrichtigungen erlaubt werden.</p>`;
+    $$("[data-devpush]", m).forEach((cb) => (cb.onchange = async () => {
+      try { await backend.rpc("device_update", { p_token: state.session.token, p_device_id: cb.dataset.devpush, p_push_enabled: cb.checked }); render(); }
+      catch (e) { toast("Fehler", e.message, { tone: "red" }); }
+    }));
+    $$("[data-devrename]", m).forEach((b) => (b.onclick = async () => {
+      const n = await promptDialog("Gerät umbenennen", "z. B. Laptop", b.dataset.name);
+      if (!n) return;
+      await backend.rpc("device_update", { p_token: state.session.token, p_device_id: b.dataset.devrename, p_name: n });
+      if (b.dataset.devrename === state.session.device.id) { state.session.device.name = n; saveSession(state.session); refreshPush(backend, state.role, n); }
+      render();
+    }));
+    $$("[data-devremove]", m).forEach((b) => (b.onclick = async () => {
+      const me = b.dataset.me === "1";
+      const ok = await confirmDialog(me ? "Dieses Gerät abmelden?" : `„${b.dataset.name}“ entfernen?`,
+        me ? "Dieses Gerät wird vom Profil getrennt und bekommt keine Push-Nachrichten mehr." : "Das Gerät verliert den Zugriff auf das Profil und bekommt keine Push-Nachrichten mehr. Es kann später mit einem neuen Code wieder verbunden werden.", "Entfernen", true);
+      if (!ok) return;
+      try {
+        await backend.rpc("device_remove", { p_token: state.session.token, p_device_id: b.dataset.devremove });
+        if (me) { closeModal(m); return localLogout(); }
+        toast("Gerät entfernt", b.dataset.name, { icon: "🗑️" });
+        render();
+      } catch (e) { toast("Fehler", e.message, { tone: "red" }); }
+    }));
+  };
+  render();
+}
+
+async function localLogout() {
+  try { const sub = await currentSubscription(); if (sub) await sub.unsubscribe(); } catch {}
+  LS.del("pushOn");
+  saveSession(null);
+  state.role = null;
+  LS.del("role");
+  renderShell();
+  $("#view").innerHTML = "";
+  showAccountSetup();
+}
+
+function profileCardHTML() {
+  const p = myProfile();
+  if (!p) return `<div class="card set-card"><h3 class="card-title">${UI.user} Profil</h3><div class="set-row"><div><b>Noch kein Profil</b><small>Dieses Gerät ist mit keinem Profil verknüpft.</small></div><button class="btn btn-gold btn-sm" data-action="account-setup">Einrichten</button></div></div>`;
+  return `<div class="card set-card profile-card">
+    <h3 class="card-title">${UI.user} Profil</h3>
+    <div class="pc-head"><span class="avatar xl">${esc(p.name.slice(0, 1))}</span><div><b>${esc(p.name)}</b><small>${p.role === "lieferant" ? "🛵 Lieferant" : "👑 Auftraggeber"} · dieses Gerät: ${deviceIcon(state.session.device.kind)} ${esc(state.session.device.name)}</small></div></div>
+    <div class="set-row"><div><b>${UI.link} Gerät verknüpfen</b><small>Code + QR-Code für ein weiteres Gerät (10 Min. gültig)</small></div><button class="btn btn-gold btn-sm" data-action="link-device">Code zeigen</button></div>
+    <div class="set-row"><div><b>Meine Geräte</b><small>Alle Geräte dieses Profils, Push an/aus, entfernen</small></div><button class="btn btn-ghost btn-sm" data-action="my-devices">Anzeigen</button></div>
+    <div class="set-row"><div><b>Abmelden</b><small>Dieses Gerät vom Profil trennen</small></div><button class="btn btn-ghost btn-sm" data-action="logout">Abmelden</button></div>
+  </div>`;
+}
+
 // ------------------------------------------------------------------ Einstellungen
 function pushStatusText() {
   if (platform.needsInstallForPush) return ["warn", "Auf dem iPhone erst die App zum Home-Bildschirm hinzufügen."];
@@ -735,11 +1315,10 @@ function mountSettings(view) {
   view.innerHTML = `<section class="page settings">
     <div class="page-head"><div><p class="eyebrow">Einstellungen</p><h1>Mehr</h1></div></div>
     <div class="settings-grid">
-    <div class="card set-card">
+    ${serverMode() ? profileCardHTML() : `<div class="card set-card">
       <h3 class="card-title">${UI.user} Dieses Gerät</h3>
       <div class="set-row"><div><b>Rolle</b><small>${isA ? "👑 Auftraggeber (Eltern)" : "🛵 Lieferant"}</small></div><button class="btn btn-ghost btn-sm" data-action="switch-role">Rolle wechseln</button></div>
-      <label class="set-row"><div><b>Gerätename</b><small>Erscheint in der Geräteliste</small></div><input class="input input-sm" id="device-name" maxlength="40" value="${esc(state.device)}"></label>
-    </div>
+    </div>`}
     <div class="card set-card">
       <h3 class="card-title">${UI.bell} Benachrichtigungen</h3>
       <div class="set-row"><div><b>Status</b><small class="pstat ${pcls}"><i></i>${ptxt}</small></div>
@@ -774,7 +1353,6 @@ function mountSettings(view) {
     </div>
     <footer class="about"><img src="icons/logo.svg" alt="" class="about-logo"><b>Lucky Industries Lieferservice</b><small>Version ${VERSION} · Wir liefern Glück. 🍀</small></footer>
   </section>`;
-  loadDevices();
 }
 
 function updateSettings(view) {
@@ -906,8 +1484,8 @@ function showOnboarding() {
 async function setRole(role, fromOnboarding = false) {
   state.role = role;
   LS.set("role", role);
-  state.tab = LS.get("tab." + role) || TABS[role][0].id;
-  if (!TABS[role].some((t) => t.id === state.tab)) state.tab = TABS[role][0].id;
+  state.tab = LS.get("tab." + role) || tabsFor(role)[0].id;
+  if (!tabsFor(role).some((t) => t.id === state.tab)) state.tab = tabsFor(role)[0].id;
   renderShell();
   mountView();
   refreshPush(backend, role, state.device);
@@ -989,7 +1567,9 @@ async function changeStatus(btn, id, to) {
   btn.disabled = true;
   btn.classList.add("loading");
   try {
-    const saved = await backend.updateOrder(id, { status: to });
+    const patch = { status: to };
+    if (myProfile()?.role === "lieferant") patch.courier_profile_id = myProfile().id;
+    const saved = await backend.updateOrder(id, patch);
     applyOrder(saved, true);
     const type = { angenommen: "accepted", unterwegs: "enroute", abgeliefert: "delivered" }[to];
     backend.notify(type, saved);
@@ -1014,6 +1594,11 @@ async function changeStatus(btn, id, to) {
 async function submitRating(btn, id) {
   const d = state.drafts[id];
   if (!d?.stars) return;
+  const tipCents = serverMode() ? tipDraftCents(String(id)) : null;
+  if (serverMode() && tipDraft(String(id)).custom && !tipCents) {
+    toast("Trinkgeld-Betrag prüfen", "Bitte einen Betrag wie 3,50 eingeben – oder „Keins“ wählen.", { tone: "red", icon: "💰" });
+    return;
+  }
   btn.disabled = true;
   try {
     const saved = await backend.updateOrder(id, { rating: d.stars, rating_comment: d.comment.trim() || null });
@@ -1021,8 +1606,14 @@ async function submitRating(btn, id) {
     backend.notify("rated", saved);
     sparkle(btn, 24);
     play("stern", state.sound);
-    if (d.stars === 5) { const r = btn.getBoundingClientRect(); confetti({ x: r.left + r.width / 2, y: r.top, count: 90 }); }
-    toast("Danke für deine Bewertung!", `${"⭐".repeat(d.stars)} – der Lieferant wird benachrichtigt.`, { icon: "💛" });
+    const r = btn.getBoundingClientRect();
+    if (d.stars === 5) confetti({ x: r.left + r.width / 2, y: r.top, count: 90 });
+    let tip = null;
+    if (tipCents) {
+      try { tip = await giveTip(id, String(id)); } catch (e) { toast("Trinkgeld nicht gespeichert", e.message, { tone: "red", icon: "💰" }); }
+    }
+    if (tip) { coins({ x: r.left + r.width / 2, y: r.top }); play("kasse", state.sound); }
+    toast("Danke für deine Bewertung!", `${"⭐".repeat(d.stars)}${tip ? ` + ${euro(tip.amount_cents)} Trinkgeld` : ""} – der Lieferant wird benachrichtigt.`, { icon: "💛" });
     applyOrder(saved, true);
   } catch (e) {
     btn.disabled = false;
@@ -1032,7 +1623,7 @@ async function submitRating(btn, id) {
 
 let knownAchievements = null;
 function checkNewAchievements(silent = false) {
-  const s = computeStats(state.orders.values());
+  const s = allStats();
   const ids = new Set(s.achievements.filter((a) => a.unlocked).map((a) => a.id));
   if (knownAchievements && !silent && state.role === "lieferant") {
     for (const a of s.achievements) {
@@ -1146,6 +1737,52 @@ const CLICK = {
   "open-order": (el) => showOrderModal(el.dataset.id),
   "close-modal": () => closeModal(),
   "switch-role": () => showOnboarding(),
+  "account-setup": () => showAccountSetup(),
+  "link-device": () => showLinkModal(),
+  "my-devices": () => showDevicesModal(),
+  logout: async () => {
+    if (!(await confirmDialog("Dieses Gerät abmelden?", "Es wird vom Profil getrennt und bekommt keine Push-Nachrichten mehr. Mit einem Code kannst du es jederzeit wieder verbinden.", "Abmelden", true))) return;
+    try { await backend.rpc("device_remove", { p_token: state.session.token, p_device_id: state.session.device.id }); } catch {}
+    localLogout();
+  },
+  "tip-amt": (el) => {
+    const key = el.dataset.key;
+    const t = tipDraft(key);
+    const box = el.closest(".tip-picker");
+    t.custom = el.dataset.cents === "custom";
+    t.cents = t.custom ? 0 : Number(el.dataset.cents);
+    $$(".coin-chip", box).forEach((b) => b.classList.toggle("on", b === el));
+    $(".tp-custom", box).hidden = !t.custom;
+    $(".tp-note", box).hidden = !(t.custom || t.cents);
+    if (t.custom) $(".tp-custom input", box).focus();
+    if (t.cents) { play("kasse", state.sound); el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); }
+  },
+  "tip-later": (el) => showTipDialog(el.dataset.id || null),
+  "tip-receive": async (el) => {
+    el.disabled = true;
+    try {
+      await backend.rpc("tip_receive", { p_token: state.session.token, p_tip_id: Number(el.dataset.id) });
+      const r = el.getBoundingClientRect();
+      coins({ x: r.left + r.width / 2, y: r.top, count: 14 });
+      play("kasse", state.sound);
+      await reloadTips();
+    } catch (e) { el.disabled = false; toast("Fehler", e.message, { tone: "red", icon: "⚠️" }); }
+  },
+  "tip-all": async () => {
+    const open = myTips().reduce((a, t) => a + openCents(t), 0);
+    if (!(await confirmDialog("Alles in bar erhalten?", `Alle offenen Trinkgelder (${euro(open)}) werden als erhalten markiert.`, "Ja, alles erhalten ✅"))) return;
+    try {
+      await backend.rpc("tip_cash", { p_token: state.session.token, p_amount_cents: null, p_from_name: null });
+      coins({ count: 30 });
+      confetti({ count: 80 });
+      play("kasse", state.sound);
+      await reloadTips();
+      toast(`${euro(open)} als erhalten eingetragen`, "Kassenbuch ist ausgeglichen. 🧾", { icon: "✅", tone: "green" });
+    } catch (e) { toast("Fehler", e.message, { tone: "red", icon: "⚠️" }); }
+  },
+  "tip-cash": () => showCashDialog(),
+  tfilter: (el) => { state.tipFilter = el.dataset.value; $$(".lg-filter .chip").forEach((b) => b.classList.toggle("on", b === el)); updateTips(); },
+  tchart: (el) => { state.tipChart = el.dataset.value; lastStatsKey = ""; updateStats(); },
   "enable-push": () => doEnablePush(),
   "disable-push": async () => { await disablePush(backend); LS.del("pushOn"); toast("Abgemeldet", "Keine Push-Nachrichten mehr auf diesem Gerät.", { icon: "🔕" }); mountView(); },
   "test-push": async (el) => {
@@ -1235,6 +1872,8 @@ document.addEventListener("input", (e) => {
     refreshPreview();
   } else if (t.id === "note") { state.form.note = t.value; refreshPreview(); }
   else if (t.id === "custom-min") { state.form.customMin = t.value; refreshPreview(); }
+  else if (t.dataset.tipcustom) { tipDraft(t.dataset.tipcustom).customText = t.value; }
+  else if (t.dataset.tipnote) { tipDraft(t.dataset.tipnote).note = t.value; }
   else if (t.dataset.draft) { (state.drafts[t.dataset.draft] ||= { stars: 0, comment: "" }).comment = t.value; }
 });
 document.addEventListener("change", (e) => {
@@ -1243,7 +1882,7 @@ document.addEventListener("change", (e) => {
   if (t.id === "device-name") {
     state.device = t.value.trim() || guessDevice();
     LS.set("device", state.device);
-    refreshPush(backend, state.role, state.device).then(loadDevices);
+    refreshPush(backend, state.role, state.device);
     toast("Gerätename gespeichert", state.device, { icon: "💾" });
   }
   if (t.id === "hist-person") { state.histPerson = t.value; updateHistory(); }
@@ -1319,7 +1958,13 @@ function announce(o, prev) {
 
 async function reloadAll() {
   try {
-    const list = await backend.listOrders();
+    const [list, tips, profiles] = await Promise.all([
+      backend.listOrders(),
+      serverMode() ? backend.listTips().catch(() => null) : [],
+      serverMode() ? backend.listProfiles().catch(() => null) : [],
+    ]);
+    if (tips) state.tips = new Map(tips.map((t) => [t.id, t]));
+    if (profiles) state.profiles = profiles;
     const fresh = new Map(list.map((o) => [o.id, o]));
     if (state.loaded) for (const o of list) { const prev = state.orders.get(o.id); if (!prev || JSON.stringify(prev) !== JSON.stringify(o)) announce(o, prev); }
     state.orders = fresh;
@@ -1365,6 +2010,8 @@ async function init() {
     }
     if (state.tab === "einstellungen") updateSettings($("#view"));
   });
+  backend.onTips((t) => applyTip(t));
+  backend.onProfiles(() => backend.listProfiles().then((p) => { state.profiles = p; }).catch(() => {}));
   backend.onNotify(async (type, o) => {
     // Demo-Modus: Benachrichtigung zeigen, wenn diese Rolle gemeint ist
     if (TARGET[type] !== state.role) return;
@@ -1375,6 +2022,8 @@ async function init() {
   try {
     await backend.init();
     state.settings = await backend.getSettings();
+    if (serverMode()) state.profiles = await backend.listProfiles().catch(() => []);
+    await helloSession();
   } catch (e) {
     console.error(e);
     toast("Verbindung fehlgeschlagen", e.message, { tone: "red", icon: "📡", timeout: 9000 });
@@ -1384,12 +2033,21 @@ async function init() {
   splash.classList.add("done");
   setTimeout(() => splash.remove(), 700);
 
-  if (state.role) {
-    state.tab = new URLSearchParams(location.search).get("tab") || LS.get("tab." + state.role) || TABS[state.role][0].id;
-    if (!TABS[state.role].some((t) => t.id === state.tab)) state.tab = TABS[state.role][0].id;
+  const params = new URLSearchParams(location.search);
+  const linkCode = (params.get("link") || "").replace(/\D/g, "").slice(0, 6);
+  if (linkCode) history.replaceState(null, "", location.pathname);
+  if (serverMode() && !state.session) {
+    // Neu: jedes Geraet gehoert zu einem Profil
+    renderShell();
+    $("#view").innerHTML = "";
+    showAccountSetup({ step: linkCode ? "connect" : "welcome", code: linkCode });
+  } else if (state.role) {
+    state.tab = params.get("tab") || LS.get("tab." + state.role) || tabsFor(state.role)[0].id;
+    if (!tabsFor(state.role).some((t) => t.id === state.tab)) state.tab = tabsFor(state.role)[0].id;
     renderShell();
     mountView();
     refreshPush(backend, state.role, state.device);
+    if (linkCode) toast("Schon verknüpft", `Dieses Gerät gehört bereits zu „${myProfile()?.name || ""}“. Zum Wechseln: Mehr → Abmelden.`, { icon: "🔗" });
   } else {
     renderShell();
     $("#view").innerHTML = "";
@@ -1404,6 +2062,7 @@ async function init() {
     if (document.visibilityState === "visible") {
       backend.reconnect?.();
       if (backend.mode === "demo") reloadAll();
+      if (state.session) helloSession().then((r) => { if (r === "removed") localLogout(); });
       if (state.role !== "lieferant") navigator.clearAppBadge?.().catch(() => {});
     }
   });

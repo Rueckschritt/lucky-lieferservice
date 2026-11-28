@@ -31,6 +31,15 @@ export const UI = {
   download: s(`<path d="M24 6v24M15 21l9 9 9-9M8 40h32"/>`),
   x: s(`<path d="M12 12l24 24M36 12 12 36"/>`),
   wifi: s(`<path d="M6 18a26 26 0 0 1 36 0M12 25a17 17 0 0 1 24 0M18 32a8 8 0 0 1 12 0"/><circle cx="24" cy="38" r="1.5"/>`),
+  coin: s(`<ellipse cx="24" cy="14" rx="15" ry="6"/><path d="M9 14v8c0 3.3 6.7 6 15 6s15-2.7 15-6v-8"/><path d="M9 22v8c0 3.3 6.7 6 15 6s15-2.7 15-6v-8"/><path d="M9 30v6c0 3.3 6.7 6 15 6s15-2.7 15-6v-6"/>`),
+  link: s(`<path d="M20 28a8 8 0 0 0 11.3 0l6-6a8 8 0 0 0-11.3-11.3l-2 2"/><path d="M28 20a8 8 0 0 0-11.3 0l-6 6a8 8 0 0 0 11.3 11.3l2-2"/>`),
+  qr: s(`<rect x="7" y="7" width="13" height="13" rx="2"/><rect x="28" y="7" width="13" height="13" rx="2"/><rect x="7" y="28" width="13" height="13" rx="2"/><path d="M28 28h5v5h-5zM36 36h5v5h-5zM36 28h5M28 41h3"/>`),
+  dev_iphone: s(`<rect x="14" y="5" width="20" height="38" rx="5"/><path d="M21 9h6"/><circle cx="24" cy="38" r="1.3"/>`),
+  dev_ipad: s(`<rect x="9" y="6" width="30" height="36" rx="4"/><circle cx="24" cy="38" r="1.3"/>`),
+  dev_android: s(`<rect x="14" y="5" width="20" height="38" rx="4"/><path d="M20 39h8"/>`),
+  dev_mac: s(`<rect x="9" y="10" width="30" height="20" rx="2.5"/><path d="M4 36h40l-3 4H7z"/>`),
+  dev_windows: s(`<rect x="6" y="8" width="36" height="24" rx="2.5"/><path d="M18 40h12M24 32v8"/><path d="M12 27h24" opacity=".5"/>`),
+  dev_pc: s(`<rect x="6" y="8" width="36" height="24" rx="2.5"/><path d="M18 40h12M24 32v8"/>`),
   trophy: s(`<path d="M15 7h18v10a9 9 0 0 1-18 0z"/><path d="M15 10H8a6 6 0 0 0 7 8M33 10h7a6 6 0 0 1-7 8"/><path d="M24 26v8M16 41h16M19 34h10l1 7H18z"/>`),
 };
 
