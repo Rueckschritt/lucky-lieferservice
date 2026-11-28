@@ -37,6 +37,10 @@ export function favorites(orders, orderer, max = 8) {
         time_limit_sec: mode(g.items.map((x) => x.time_limit_sec)) || 600,
         priority: "normal",
         photo_required: mode(g.items.map((x) => !!x.photo_required)) || false,
+        timer_kind: o.timer_kind || "minuten",
+        group_id: o.group_id,
+        checklist: (o.checklist || []).map((c) => ({ t: c.t, done: false })),
+        study_minutes: o.study_minutes || null,
         note: null,
       };
     });
@@ -55,8 +59,8 @@ export function favorites(orders, orderer, max = 8) {
 export function records(orders) {
   const best = {};
   for (const o of orders) {
-    if (o.status !== "abgeliefert" || !o.delivered_at) continue;
-    const sec = (new Date(o.delivered_at) - new Date(o.created_at)) / 1000;
+    if (o.status !== "abgeliefert" || !o.delivered_at || (o.timer_kind && o.timer_kind !== "minuten")) continue;
+    const sec = (new Date(o.delivered_at) - new Date(o.starts_at || o.created_at)) / 1000;
     if (!best[o.category] || sec < best[o.category].sec) best[o.category] = { sec, order: o };
   }
   return Object.entries(best)
@@ -66,12 +70,12 @@ export function records(orders) {
 
 /** Bricht diese Lieferung einen bestehenden Rekord? */
 export function isNewRecord(orders, o) {
-  if (o.status !== "abgeliefert" || !o.delivered_at) return false;
-  const sec = (new Date(o.delivered_at) - new Date(o.created_at)) / 1000;
+  if (o.status !== "abgeliefert" || !o.delivered_at || (o.timer_kind && o.timer_kind !== "minuten")) return false;
+  const sec = (new Date(o.delivered_at) - new Date(o.starts_at || o.created_at)) / 1000;
   let prev = null;
   for (const x of orders) {
-    if (x.id === o.id || x.category !== o.category || x.status !== "abgeliefert" || !x.delivered_at) continue;
-    const s = (new Date(x.delivered_at) - new Date(x.created_at)) / 1000;
+    if (x.id === o.id || x.category !== o.category || x.status !== "abgeliefert" || !x.delivered_at || (x.timer_kind && x.timer_kind !== "minuten")) continue;
+    const s = (new Date(x.delivered_at) - new Date(x.starts_at || x.created_at)) / 1000;
     if (prev == null || s < prev) prev = s;
   }
   return prev != null && sec < prev ? { sec, prev } : false;

@@ -1,8 +1,8 @@
 // Statistik & Abzeichen fuer den Lieferanten
 const t = (iso) => new Date(iso).getTime();
 
-export const onTime = (o) => o.delivered_at && t(o.delivered_at) <= t(o.deadline);
-export const duration = (o) => (o.delivered_at ? (t(o.delivered_at) - t(o.created_at)) / 1000 : null);
+export const onTime = (o) => !!o.delivered_at && (!o.deadline || t(o.delivered_at) <= t(o.deadline));
+export const duration = (o) => (o.delivered_at ? (t(o.delivered_at) - t(o.starts_at || o.created_at)) / 1000 : null);
 
 function streaks(list, pred) {
   let best = 0, run = 0;
@@ -18,7 +18,7 @@ export function computeStats(orders) {
   const avg = rated.length ? rated.reduce((s, o) => s + o.rating, 0) / rated.length : null;
   const timely = streaks(delivered, onTime);
   const fiveStar = streaks(rated.sort((a, b) => t(a.rated_at || a.delivered_at) - t(b.rated_at || b.delivered_at)), (o) => o.rating === 5);
-  const durations = delivered.map(duration);
+  const durations = delivered.filter((o) => !o.timer_kind || o.timer_kind === "minuten").map(duration);
   const avgDuration = durations.length ? durations.reduce((a, b) => a + b, 0) / durations.length : null;
   const fastest = durations.length ? Math.min(...durations) : null;
 
@@ -42,7 +42,7 @@ export function computeStats(orders) {
   }
 
   const sofortOnTime = delivered.filter((o) => o.priority === "sofort" && onTime(o)).length;
-  const lightning = delivered.some((o) => duration(o) <= o.time_limit_sec * 0.25);
+  const lightning = delivered.some((o) => (!o.timer_kind || o.timer_kind === "minuten") && duration(o) <= o.time_limit_sec * 0.25);
   const hour = (o) => new Date(o.delivered_at).getHours();
   const household = (byCat.aufraeumen || 0) + (byCat.muell || 0);
 

@@ -31,7 +31,8 @@ async function call(path, body, method = "POST") {
 export async function handler(req) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
-    const { action, token, orderId, orderIds } = await req.json();
+    const body = await req.json();
+    const { action, token, orderId, orderIds } = body;
     const who = await call("/rest/v1/rpc/token_profile", { p_token: String(token || "") });
     if (!who) return json({ error: "Dieses Gerät ist nicht verknüpft." }, 403);
 
@@ -45,6 +46,24 @@ export async function handler(req) {
       const r = await call(`/storage/v1/object/upload/sign/${BUCKET}/${path}`, {});
       const signedToken = new URL(r.url, "http://x").searchParams.get("token");
       return json({ path, signedToken });
+    }
+
+    if (action === "attach-upload" || action === "chat-upload") {
+      if (action === "attach-upload" && who.role !== "auftraggeber") return json({ error: "Nur Auftraggeber hängen Fotos an." }, 403);
+      const path = `${action === "chat-upload" ? "chat" : "attach"}/${crypto.randomUUID()}.jpg`;
+      const r = await call(`/storage/v1/object/upload/sign/${BUCKET}/${path}`, {});
+      const signedToken = new URL(r.url, "http://x").searchParams.get("token");
+      return json({ path, signedToken });
+    }
+
+    if (action === "sign") {
+      const paths = (Array.isArray(body.paths) ? body.paths : []).map(String)
+        .filter((p) => /^(orders\/\d+|attach|chat)\/[a-f0-9-]+\.jpg$/.test(p)).slice(0, 60);
+      if (!paths.length) return json({ urls: {} });
+      const signed = await call(`/storage/v1/object/sign/${BUCKET}`, { expiresIn: 3600, paths });
+      const urls = {};
+      for (const s of signed) if (s?.signedURL) urls[s.path] = `${env("SUPABASE_URL")}/storage/v1${s.signedURL}`;
+      return json({ urls });
     }
 
     if (action === "view") {

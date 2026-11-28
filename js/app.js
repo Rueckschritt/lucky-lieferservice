@@ -7,8 +7,10 @@ import { computeStats, onTime, duration } from "./stats.js";
 import { buildMessage, orderNo, mmss, TARGET } from "./messages.js";
 import { euro, parseEuro, tipStatus, openCents, computeTipStats } from "./tips.js";
 import * as V3 from "./v3.js";
+import * as V4 from "./v4.js";
+import * as V5 from "./v5.js";
 
-const VERSION = "3.0.0";
+const VERSION = "4.1.0";
 const backend = createBackend();
 window.__lucky = { backend }; // fuer Tests in der Konsole
 
@@ -103,6 +105,14 @@ const state = {
   rewardSeg: "trinkgeld",
   voucherFilter: "alle",
   quickWho: null,
+  chat: new Map(),
+  chatReads: [],
+  chatThread: null,
+  orderSeg: "live",
+  groupFilter: "alle",
+  calMode: "woche",
+  calRef: null,
+  calDay: null,
   tipChart: "woche",
   pauseLine: pick([
     "Zeit für einen Snack. Für sich selbst, ausnahmsweise.",
@@ -142,17 +152,17 @@ const tabsFor = (r) => (TABS[r] || []).filter((t) => !t.server || serverMode());
 const TABS = {
   auftraggeber: [
     { id: "bestellen", label: "Bestellen", icon: UI.plus },
-    { id: "aktiv", label: "Live", icon: UI.box, badge: () => openOrders().length + unrated().length },
-    { id: "verlauf", label: "Verlauf", icon: UI.history },
+    { id: "aktiv", label: "Aufträge", icon: UI.box, badge: () => openOrders().length + unrated().length },
+    { id: "chat", label: "Chat", icon: UI.chat, server: true, badge: () => V4.unreadTotal() },
     { id: "trinkgeld", label: "Belohnung", icon: UI.coin, server: true, badge: () => [...state.vouchers.values()].filter((v) => v.status === "angefragt").length },
     { id: "statistik", label: "Lieferant", icon: UI.trophy },
     { id: "einstellungen", label: "Mehr", icon: UI.settings },
   ],
   lieferant: [
     { id: "auftraege", label: "Aufträge", icon: UI.box, badge: () => openOrders().length },
+    { id: "chat", label: "Chat", icon: UI.chat, server: true, badge: () => V4.unreadTotal() },
     { id: "trinkgeld", label: "Belohnung", icon: UI.coin, server: true, badge: () => myTips().filter((t) => tipStatus(t) !== "ausgezahlt").length },
     { id: "statistik", label: "Statistik", icon: UI.stats },
-    { id: "verlauf", label: "Verlauf", icon: UI.history },
     { id: "einstellungen", label: "Mehr", icon: UI.settings },
   ],
 };
@@ -238,9 +248,10 @@ function setTab(tab) {
 
 const VIEWS = {
   bestellen: { mount: (v) => (serverMode() ? V3.mountQuick(v) : mountOrderForm(v)), update: () => serverMode() && V3.updateQuick() },
-  aktiv: { mount: mountLiveList, update: updateLiveList },
-  auftraege: { mount: mountLiveList, update: updateLiveList },
+  aktiv: { mount: (v) => (serverMode() ? V4.mountOrders(v) : mountLiveList(v)), update: () => (serverMode() ? V4.updateOrders() : updateLiveList()) },
+  auftraege: { mount: (v) => (serverMode() ? V4.mountOrders(v) : mountLiveList(v)), update: () => (serverMode() ? V4.updateOrders() : updateLiveList()) },
   verlauf: { mount: mountHistory, update: updateHistory },
+  chat: { mount: V4.mountChat, update: V4.updateChat },
   statistik: { mount: mountStats, update: updateStats },
   trinkgeld: { mount: V3.mountReward, update: V3.updateReward },
   einstellungen: { mount: mountSettings, update: updateSettings },
@@ -255,7 +266,8 @@ function mountView() {
   VIEWS[state.tab]?.mount(view);
   tick();
   V3.fillPhotos();
-  if (state.tab === "einstellungen") V3.loadReportPush();
+  V4.fillSigned();
+  if (state.tab === "einstellungen") { V3.loadReportPush(); V4.loadChatPush(); }
 }
 function updateView() {
   updateBadges();
@@ -404,21 +416,22 @@ function orderCardHTML(o, readonly = false) {
   const items = o.category === "einkaufen" ? (o.details?.liste || "").split(/\n|,/).map((x) => x.trim()).filter(Boolean) : [];
   return `
   <header class="oc-head">
-    <span class="oc-no">${orderNo(o.id)}</span>${prioBadge(o.priority)}${statusBadge(o.status)}
+    <span class="oc-no">${orderNo(o.id)}</span>${prioBadge(o.priority)}${statusBadge(o.status)}${serverMode() ? V4.groupBadge(o) + V5.orderBadge(o) : ""}
     <time class="oc-time" title="${fmtFull(o.created_at)}">${fmtTime(o.created_at)} · <span data-rel="${o.created_at}"></span></time>
   </header>
   <div class="oc-main">
     <div class="oc-icon cat-${esc(o.category)}">${ICONS[o.category] || ICONS.sonstiges}</div>
     <div class="oc-text">
       <h3>${esc(o.title)}</h3>
-      <p class="oc-from">für <strong>${esc(o.orderer)}</strong> · Limit ${Math.round(o.time_limit_sec / 60)} Min.</p>
+      <p class="oc-from">für <strong>${esc(o.orderer)}</strong> · ${o.timer_kind === "kein" ? "ohne Timer" : o.timer_kind === "frist" ? "Frist" : `Limit ${Math.round(o.time_limit_sec / 60)} Min.`}</p>
       ${chips.length ? `<ul class="chips-list">${chips.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
       ${items.length ? `<ul class="shoplist">${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : ""}
       ${o.note ? `<blockquote class="oc-note">${esc(o.note)}</blockquote>` : ""}
       ${o.photo_path ? `<button class="oc-photo" data-action="photo-view" data-id="${o.id}" aria-label="Foto ansehen"><img data-photo="${o.id}" alt="Foto der Lieferung"><span>📸 Foto</span></button>` : o.photo_required && o.status !== "abgeliefert" && o.status !== "storniert" ? `<span class="badge photo-req">📸 Foto beim Abliefern</span>` : ""}
       ${o.recurring_id ? `<span class="badge rec-badge">🔁 automatisch</span>` : ""}
+      ${serverMode() ? V4.extrasHTML(o, readonly) : ""}
     </div>
-    ${timerHTML(o)}
+    ${(serverMode() && V4.timerAltHTML(o)) || timerHTML(o)}
   </div>
   ${trackerHTML(o)}
   ${actionsHTML(o, readonly)}`;
@@ -470,13 +483,14 @@ function syncCards(container, items) {
 // ------------------------------------------------------------------ Live-Liste (beide Rollen)
 function liveItems() {
   const prioRank = { sofort: 0, dringend: 1, normal: 2 };
-  const open = openOrders().sort((a, b) => prioRank[a.priority] - prioRank[b.priority] || new Date(a.deadline) - new Date(b.deadline));
+  const due = (o) => (o.deadline ? new Date(o.deadline).getTime() : 9e15);
+  const open = openOrders().filter(V4.groupOk).sort((a, b) => prioRank[a.priority] - prioRank[b.priority] || due(a) - due(b));
   if (state.role === "lieferant") {
     // abgelieferte, noch unbewertete Auftraege noch kurz anzeigen
-    const waiting = unrated().filter((o) => Date.now() - new Date(o.delivered_at) < 6 * 3600e3);
+    const waiting = unrated().filter(V4.groupOk).filter((o) => Date.now() - new Date(o.delivered_at) < 6 * 3600e3);
     return [...open, ...waiting];
   }
-  return [...unrated(), ...open];
+  return [...unrated().filter(V4.groupOk), ...open];
 }
 
 function skeleton(n = 2) {
@@ -572,7 +586,8 @@ function previewHTML() {
     <div class="rc-row big"><span class="rc-ico cat-${cat.id}">${ICONS[cat.id]}</span><div><b>${esc(title)}</b><small>${esc(sum) || "Ganz nach Wunsch"}</small></div></div>
     <dl>
       <div><dt>Besteller</dt><dd>${esc(f.orderer)}</dd></div>
-      <div><dt>Zeitlimit</dt><dd>${Math.round(limitSec() / 60)} Min.</dd></div>
+      ${serverMode() && f.startMode && f.startMode !== "jetzt" ? `<div><dt>Start</dt><dd>${V4.startLabel(f)}</dd></div>` : ""}
+      <div><dt>Zeit</dt><dd>${serverMode() && f.timerKind ? V4.limitLabel(f, limitSec()) : `${Math.round(limitSec() / 60)} Min.`}</dd></div>
       <div><dt>Priorität</dt><dd class="p-${f.prio}">${prio.emoji} ${prio.label}</dd></div>
       ${f.note ? `<div class="full"><dt>Notiz</dt><dd>„${esc(f.note)}“</dd></div>` : ""}
     </dl>
@@ -583,6 +598,7 @@ function previewHTML() {
 function mountOrderForm(view) {
   if (!state.form) state.form = newForm();
   const f = state.form;
+  if (serverMode()) V4.initForm(f);
   view.innerHTML = `
   <section class="page order-page">
     <div class="page-head"><div><p class="eyebrow">Neuer Auftrag</p><h1>Was darf's sein?</h1></div></div>
@@ -596,15 +612,17 @@ function mountOrderForm(view) {
           <div id="details" class="details">${detailsHTML()}</div>
           <label class="field"><span class="f-label">Notiz / eigener Text</span><textarea class="input" rows="2" maxlength="300" id="note" placeholder="z. B. In die blaue Tasse, bitte 💙">${esc(f.note)}</textarea></label>
         </div>
-        <div class="step"><h3><span class="num">4</span>Zeitlimit</h3>
-          <div class="seg-chips" id="limits">${[5, 10, 15, 30].map((m) => `<button type="button" class="chip chip-lg ${!f.custom && f.limit === m * 60 ? "on" : ""}" data-action="limit" data-value="${m}">${m} Min.</button>`).join("")}
+        ${serverMode() ? V4.startStepHTML() : ""}
+        ${(() => {
+          const chips = `<div class="seg-chips" id="limits">${[5, 10, 15, 30].map((m) => `<button type="button" class="chip chip-lg ${!f.custom && f.limit === m * 60 ? "on" : ""}" data-action="limit" data-value="${m}">${m} Min.</button>`).join("")}
             <button type="button" class="chip chip-lg ${f.custom ? "on" : ""}" data-action="limit" data-value="custom">⏱ Eigene</button></div>
-          <label class="field custom-limit" ${f.custom ? "" : "hidden"}><span class="f-label">Eigene Zeit in Minuten</span><input class="input" type="number" min="1" max="240" inputmode="numeric" id="custom-min" value="${esc(f.customMin)}" placeholder="z. B. 45"></label>
-        </div>
+          <label class="field custom-limit" ${f.custom ? "" : "hidden"}><span class="f-label">Eigene Zeit in Minuten</span><input class="input" type="number" min="1" max="240" inputmode="numeric" id="custom-min" value="${esc(f.customMin)}" placeholder="z. B. 45"></label>`;
+          return serverMode() ? V4.timeStepHTML(chips) : `<div class="step"><h3><span class="num">4</span>Zeitlimit</h3>${chips}</div>`;
+        })()}
         <div class="step"><h3><span class="num">5</span>Priorität</h3>
           <div class="prio-seg" id="prio">${PRIORITIES.map((p) => `<button type="button" class="prio-btn p-${p.id} ${p.id === f.prio ? "on" : ""}" data-action="prio" data-value="${p.id}"><span>${p.emoji}</span>${p.label}</button>`).join("")}</div>
         </div>
-        ${serverMode() ? V3.extraStepsHTML() : ""}
+        ${serverMode() ? V4.moreStepsHTML() + V3.extraStepsHTML() : ""}
       </form>
       <aside class="order-side">
         <div id="preview">${previewHTML()}</div>
@@ -613,6 +631,7 @@ function mountOrderForm(view) {
       </aside>
     </div>
   </section>`;
+  if (serverMode()) V4.afterFormMount();
 }
 
 function refreshPreview() {
@@ -644,6 +663,11 @@ async function sendOrder(btn) {
     time_limit_sec: limitSec(),
     priority: f.prio,
   };
+  if (serverMode()) {
+    const err = V4.validate(f, limitSec());
+    if (err) return toast("Bitte prüfen", err, { tone: "red", icon: "📅" });
+    Object.assign(order, V4.orderExtras(f, limitSec()));
+  }
   if (serverMode() && (await V3.beforeSend(order, f, btn)) === false) return;
   btn.disabled = true;
   btn.classList.add("sending");
@@ -724,6 +748,7 @@ function updateHistory() {
   if (state.histFilter === "geliefert") items = items.filter((o) => o.status === "abgeliefert");
   if (state.histFilter === "storniert") items = items.filter((o) => o.status === "storniert");
   if (state.histPerson !== "alle") items = items.filter((o) => o.orderer === state.histPerson);
+  items = items.filter((o) => o.status !== "geplant" && V4.groupOk(o));
   $("#hist-count").innerHTML = `<span class="mini-kpi"><b>${items.length}</b><small>Aufträge</small></span>`;
   if (!items.length) {
     list.innerHTML = `<div class="empty"><div class="empty-art">📜</div><h2>Noch keine Geschichte geschrieben</h2><p>Der erste Auftrag wird legendär.</p></div>`;
@@ -1359,6 +1384,7 @@ function mountSettings(view) {
       ${V3.reportPushRowHTML()}
       <div class="devices" id="devices"></div>
     </div>
+    ${V4.settingsCardHTML()}
     ${V3.soundCardHTML()}
     ${V3.themeCardHTML()}
     ${isA ? `<div class="card set-card">
@@ -1679,6 +1705,7 @@ const CLICK = {
     const d = $("#details");
     d.classList.remove("swap"); void d.offsetWidth; d.classList.add("swap");
     d.innerHTML = detailsHTML();
+    if (serverMode()) V4.onFormCatChange(id);
     refreshPreview();
     play("klick", state.sound);
   },
@@ -1882,7 +1909,7 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (!el || el.disabled) return;
   if (el.dataset.seg) state.rewardSeg = el.dataset.seg;
-  const fn = CLICK[el.dataset.action] || V3.CLICK[el.dataset.action];
+  const fn = CLICK[el.dataset.action] || V3.CLICK[el.dataset.action] || V4.CLICK[el.dataset.action] || V5.CLICK[el.dataset.action];
   if (fn) { e.preventDefault(); fn(el, e); }
 });
 document.addEventListener("keydown", (e) => {
@@ -1892,7 +1919,7 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("input", (e) => {
   const t = e.target;
-  if (V3.onInput(t)) return;
+  if (V3.onInput(t) || V4.onFormInput(t)) return;
   if (t.dataset.field && state.form && t.closest("#order-form")) {
     const f = CAT[state.form.cat].fields.find((x) => x.key === t.dataset.field);
     if (!f) return;
@@ -1913,7 +1940,7 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   const t = e.target;
-  if (V3.onFormChange(t) || V3.onChange(t)) return;
+  if (V3.onFormChange(t) || V3.onChange(t) || V4.onChange(t)) return;
   if (t.id === "sound-toggle") { state.sound = t.checked; LS.set("sound", t.checked ? "on" : "off"); if (t.checked) play("status", true); }
   if (t.id === "device-name") {
     state.device = t.value.trim() || guessDevice();
@@ -1927,6 +1954,7 @@ document.addEventListener("change", (e) => {
 // ------------------------------------------------------------------ Countdown-Ticker
 function tick() {
   const now = Date.now();
+  if (serverMode()) V4.tick();
   for (const el of $$(".countdown[data-deadline]")) {
     const total = Number(el.dataset.total);
     const left = (new Date(el.dataset.deadline).getTime() - now) / 1000;
@@ -1961,6 +1989,7 @@ function applyOrder(o, own = false) {
 
 function announce(o, prev) {
   const isL = state.role === "lieferant";
+  if (prev?.status === "geplant" && o.status === "angefordert") prev = null; // wie ein neuer Auftrag
   if (!prev) {
     if (isL && o.status === "angefordert") {
       const m = buildMessage("new", o);
@@ -2021,6 +2050,12 @@ V3.initV3({
   mountOrderForm, newForm, changeStatus, ordersArr, myProfile, serverMode, orderNo, fmtTime, fmtDate, rel, mmss,
   mountTips, updateTips,
 });
+V5.initV5({ state, backend, $, $$, esc, toast, openModal, closeModal, updateView, myProfile, serverMode });
+V4.initV4({
+  state, backend, $, $$, esc, toast, openModal, closeModal, confirmDialog, setTab, updateView, mountView, updateBadges,
+  mountLiveList, updateLiveList, mountHistory, updateHistory, ordersArr, myProfile, serverMode, orderNo, fmtTime, rel, mmss,
+  changeStatus, refreshPreview: () => refreshPreview(), highlight: (id) => highlight(id),
+});
 
 async function init() {
   registerSW().then((reg) => {
@@ -2054,7 +2089,7 @@ async function init() {
     if (state.tab === "einstellungen") updateSettings($("#view"));
   });
   backend.onTips((t) => applyTip(t));
-  backend.onTable((table, p) => V3.onTable(table, p));
+  backend.onTable((table, p) => { if (!V4.onTable(table, p)) V3.onTable(table, p); });
   backend.onProfiles(() => backend.listProfiles().then((p) => { state.profiles = p; }).catch(() => {}));
   backend.onNotify(async (type, o) => {
     // Demo-Modus: Benachrichtigung zeigen, wenn diese Rolle gemeint ist
@@ -2099,6 +2134,10 @@ async function init() {
   }
   await reloadAll();
   await V3.loadAll();
+  await V4.loadAll();
+  if (serverMode()) V4.startTyping();
+  { const gift = new URLSearchParams(location.search).get("gift"); if (serverMode()) setTimeout(() => V5.showPendingGift(gift), 900); }
+  { const th = new URLSearchParams(location.search).get("thread"); if (th && /^(family|o\d+)$/.test(th)) { state.chatThread = th; if (state.tab === "chat") mountView(); } }
   updateView();
   V3.refreshTheme();
   {

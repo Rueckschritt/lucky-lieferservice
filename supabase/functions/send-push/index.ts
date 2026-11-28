@@ -110,19 +110,40 @@ function mmss(sec) {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 }
 
+
+// Zeit-Text je nach Zeit-Art (Minuten-Timer, Frist in Tagen, ohne Timer)
+export function timingText(o, now = Date.now()) {
+  if (o.timer_kind === "kein" || !o.deadline) return "ohne Zeitlimit";
+  const left = (new Date(o.deadline).getTime() - now) / 1000;
+  if (o.timer_kind === "frist") return `Zeit bis ${fmtDue(o.deadline)} (${humanLeft(left)})`;
+  return `du hast ${mmss(left)} Min.`;
+}
+export function humanLeft(sec) {
+  const s = Math.abs(sec);
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  const t = d ? `${d} ${d === 1 ? "Tag" : "Tage"}${h ? ` ${h} Std` : ""}` : h ? `${h} Std${m ? ` ${m} Min` : ""}` : `${m} Min`;
+  return sec < 0 ? `${t} überfällig` : `noch ${t}`;
+}
+export function fmtDue(iso) {
+  const d = new Date(iso);
+  return d.toLocaleString("de-DE", { timeZone: "Europe/Berlin", weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
 export function buildMessage(type, o, now = Date.now()) {
   const no = orderNo(o.id);
   const what = `${o.icon} ${o.title}`;
   const base = { type, orderId: o.id, tag: `order-${o.id}`, url: `./?order=${o.id}`, priority: o.priority };
   if (type === "new") {
-    const left = (new Date(o.deadline).getTime() - now) / 1000;
     const sofort = o.priority === "sofort";
     const prefix = sofort ? "🚨🚨 SOFORT!!! " : o.priority === "dringend" ? "⚡ Dringend · " : "";
     const parts = [`${what} von ${o.orderer} angefordert`];
     if (o.summary) parts.push(o.summary);
     if (o.photo_required) parts.push("📸 Foto nötig");
-    parts.push(`du hast ${mmss(left)} Min.`);
+    parts.push(timingText(o, now));
+    if ((o.checklist || []).length) parts.push(`☑️ ${o.checklist.length} Schritte`);
+    if (o.study_minutes) parts.push(`📚 ${o.study_minutes} Min. Lernzeit`);
     if (o.recurring_id) parts.push("🔁 automatisch");
+    if (o.starts_at && new Date(o.starts_at) - new Date(o.created_at) > 60000) parts.push("📅 geplant");
     return {
       ...base,
       title: sofort ? `${prefix}${what.toUpperCase()} – JETZT! ${no}` : `${prefix}Neuer Auftrag ${no}`,
@@ -134,8 +155,8 @@ export function buildMessage(type, o, now = Date.now()) {
   if (type === "accepted") return { ...base, title: `✅ Angenommen · ${no}`, body: `Dein ${what} wurde angenommen. Der Lieferant legt los!` };
   if (type === "enroute") return { ...base, title: `🛵 Unterwegs · ${no}`, body: `Dein ${what} ist auf dem Weg zu dir.` };
   if (type === "delivered") {
-    const late = (new Date(o.delivered_at).getTime() - new Date(o.deadline).getTime()) / 1000;
-    const timing = late <= 0 ? "pünktlich ✅" : `${mmss(late)} Min. zu spät ⏰`;
+    const late = o.deadline ? (new Date(o.delivered_at).getTime() - new Date(o.deadline).getTime()) / 1000 : -1;
+    const timing = late <= 0 ? "pünktlich ✅" : o.timer_kind === "frist" ? `${humanLeft(-late).replace("noch ", "")} zu spät ⏰` : `${mmss(late)} Min. zu spät ⏰`;
     return { ...base, title: `📦 Abgeliefert · ${no}`, body: `${what} ist da (${timing}). Jetzt bewerten ⭐` };
   }
   if (type === "rated") {
@@ -147,12 +168,31 @@ export function buildMessage(type, o, now = Date.now()) {
   throw new Error("Unbekannter Typ: " + type);
 }
 
+export function buildReminderMessage(kind, o, now = Date.now()) {
+  const no = orderNo(o.id), what = `${o.icon} ${o.title}`;
+  const base = { type: "reminder", orderId: o.id, tag: `remind-${o.id}`, url: `./?order=${o.id}` };
+  if (kind === "overdue") return { ...base, title: `🔴 Überfällig · ${no}`, body: `${what}: Die Frist (${fmtDue(o.deadline)}) ist abgelaufen.`, requireInteraction: true };
+  if (kind.startsWith("snz")) return { ...base, title: `⏰ Erinnerung · ${no}`, body: `Du wolltest erinnert werden: ${what}${o.deadline ? ` – ${humanLeft((new Date(o.deadline) - now) / 1000)}` : ""}` };
+  return { ...base, title: `⏰ Frist-Erinnerung · ${no}`, body: `${what} – ${humanLeft((new Date(o.deadline) - now) / 1000)} (bis ${fmtDue(o.deadline)})` };
+}
+
+export function buildChatMessage(m, o) {
+  const text = m.body ? (m.body.length > 120 ? m.body.slice(0, 117) + "…" : m.body) : "📷 Foto";
+  return {
+    type: "chat", messageId: m.id, tag: m.order_id ? `chat-o${m.order_id}` : "chat-family",
+    url: m.order_id ? `./?tab=chat&thread=o${m.order_id}` : "./?tab=chat&thread=family",
+    title: o ? `💬 ${m.author} · ${orderNo(o.id)} ${o.icon} ${o.title}` : `💬 ${m.author} im Familien-Chat`,
+    body: text,
+  };
+}
+
 export function buildVoucherMessage(event, v) {
   const base = { type: "voucher", voucherId: v.id, tag: `voucher-${v.id}`, url: "./?tab=belohnung&seg=gutscheine" };
   if (event === "request") return { ...base, title: `🎟️ ${v.owner_name} möchte einlösen`, body: `${v.emoji} ${v.title} (${v.code}) – jetzt bestätigen oder ablehnen.`, requireInteraction: true };
   if (event === "accepted") return { ...base, title: `✅ Gutschein eingelöst`, body: `${v.emoji} ${v.title} wurde von ${v.decided_by} bestätigt. Viel Spaß!` };
   if (event === "declined") return { ...base, title: `↩️ Gutschein abgelehnt`, body: `${v.emoji} ${v.title}: ${v.decided_by} hat abgelehnt.${v.price_paid ? ` Deine ${v.price_paid} Punkte sind zurück.` : ""}` };
   if (event === "gift") return { ...base, title: `🎁 Geschenk von ${v.given_by}!`, body: `Du hast einen Gutschein bekommen: ${v.emoji} ${v.title}` };
+  if (event === "gift_parent") return { ...base, url: `./?tab=trinkgeld&seg=gutscheine&gift=${v.id}`, title: `🎁 ${v.given_by} hat dir einen Gutschein geschenkt!`, body: `${v.emoji} ${v.uses_total > 1 ? `${v.uses_total}× ` : ""}${v.title}${v.special ? ` – ${v.special}` : ""}${v.note ? ` · „${v.note}“` : ""}`, requireInteraction: true };
   throw new Error("Unbekanntes Gutschein-Ereignis");
 }
 
@@ -236,7 +276,7 @@ async function sendOne(sub, msg, vapid, opts) {
 export async function handler(req) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
-    const { type, orderId, endpoint, tipId, reportId, voucherId, event } = await req.json();
+    const { type, orderId, endpoint, tipId, reportId, voucherId, event, kind, messageId } = await req.json();
     const vapid = {
       publicKey: env("VAPID_PUBLIC_KEY"),
       privateKey: env("VAPID_PRIVATE_KEY"),
@@ -250,6 +290,28 @@ export async function handler(req) {
       subs = await rest(`push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}&select=*`);
       msg = { type: "test", title: "🍀 Test erfolgreich", body: "Benachrichtigungen funktionieren auf diesem Gerät. Lucky Industries liefert!", tag: "test", url: "./" };
       opts = { ttl: 120, urgency: "high" };
+    } else if (type === "reminder") {
+      if (!/^(rem\d+|overdue|snz\d+)$/.test(String(kind))) return json({ error: "ungültige Anfrage" }, 400);
+      const [o] = await rest(`orders?id=eq.${Number(orderId)}&select=*`);
+      // nur Erinnerungen, die die Datenbank selbst vorgemerkt hat
+      if (!o || !(o.notified || []).includes(kind) || !["angefordert", "angenommen", "unterwegs"].includes(o.status)) return json({ skipped: "nicht vorgemerkt" });
+      const claimed = await rest("rpc/claim_order_kind", { method: "POST", body: JSON.stringify({ p_order_id: o.id, p_kind: "sent:" + kind }) });
+      if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
+      msg = buildReminderMessage(kind, o);
+      subs = await targets("lieferant", o.courier_profile_id ? [o.courier_profile_id] : null);
+      if (kind === "overdue") {
+        const p = await rest(`profiles?role=eq.auftraggeber&name=ilike.${encodeURIComponent(o.orderer.replace(/[%_*]/g, ""))}&select=id`);
+        subs = subs.concat(await targets("auftraggeber", p.length ? p.map((x) => x.id) : null));
+      }
+      opts = { ttl: 6 * 3600, urgency: kind === "overdue" ? "high" : "normal" };
+    } else if (type === "chat") {
+      const claimed = await rest("rpc/claim_chat", { method: "POST", body: JSON.stringify({ p_id: Number(messageId) }) });
+      if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
+      const m = claimed[0];
+      const [o] = m.order_id ? await rest(`orders?id=eq.${m.order_id}&select=id,icon,title`) : [null];
+      msg = buildChatMessage(m, o);
+      subs = await rest("rpc/chat_targets", { method: "POST", body: JSON.stringify({ p_exclude: m.profile_id }) });
+      opts = { ttl: 12 * 3600, urgency: "normal" };
     } else if (type === "report") {
       const claimed = await rest("rpc/claim_report", { method: "POST", body: JSON.stringify({ p_id: Number(reportId) }) });
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
@@ -257,14 +319,16 @@ export async function handler(req) {
       subs = await rest("rpc/report_targets", { method: "POST", body: "{}" });
       opts = { ttl: 24 * 3600, urgency: "normal" };
     } else if (type === "voucher") {
-      if (!["request", "accepted", "declined", "gift"].includes(event)) return json({ error: "ungültige Anfrage" }, 400);
+      if (!["request", "accepted", "declined", "gift", "gift_parent"].includes(event)) return json({ error: "ungültige Anfrage" }, 400);
       const [v] = await rest(`vouchers?id=eq.${Number(voucherId)}&select=*`);
-      const ok = v && ({ request: v.status === "angefragt", accepted: v.status === "eingeloest", declined: v.status === "abgelehnt", gift: v.source === "geschenk" })[event];
+      const ok = v && ({ request: v.status === "angefragt", accepted: v.status === "eingeloest", declined: v.status === "abgelehnt", gift: v.source === "geschenk", gift_parent: v.direction === "an_eltern" })[event];
       if (!ok) return json({ skipped: "Status passt nicht" });
       const claimed = await rest("rpc/claim_voucher", { method: "POST", body: JSON.stringify({ p_id: v.id, p_kind: event }) });
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
       msg = buildVoucherMessage(event, claimed[0]);
-      subs = event === "request" ? await targets("auftraggeber", null) : await targets("lieferant", v.profile_id ? [v.profile_id] : null);
+      subs = event === "request" ? await targets("auftraggeber", null)
+        : event === "gift_parent" ? await targets("auftraggeber", v.to_profile_id ? [v.to_profile_id] : null)
+        : await targets("lieferant", v.profile_id ? [v.profile_id] : null);
       opts = { ttl: 24 * 3600, urgency: event === "request" ? "high" : "normal" };
     } else if (type === "tip") {
       const claimed = await rest("rpc/claim_tip", { method: "POST", body: JSON.stringify({ p_tip_id: Number(tipId ?? orderId) }) });

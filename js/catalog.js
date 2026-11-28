@@ -9,6 +9,8 @@ export const ICONS = {
   aufraeumen: s(`<path d="M30 6 21 26"/><path d="M14 26h16l4 16H10z"/><path d="M18 33v9M24 33v9M30 33v9"/><path class="spark" d="M39 10v6M36 13h6M8 12v4M6 14h4"/>`),
   muell: s(`<path d="M10 14h28"/><path d="M19 14V9h10v5"/><path d="M13 14l2 25a3 3 0 0 0 3 2.8h12a3 3 0 0 0 3-2.8l2-25"/><path d="M20 21v14M28 21v14"/>`),
   einkaufen: s(`<path d="M5 8h6l5 22h21l4-15H13"/><circle cx="19" cy="38" r="3"/><circle cx="34" cy="38" r="3"/><path d="M22 20h12" opacity=".6"/>`),
+  lernen: s(`<path d="M6 12c6-3 12-3 18 1 6-4 12-4 18-1v26c-6-3-12-3-18 1-6-4-12-4-18-1z"/><path d="M24 13v26"/><path d="M11 19h7M11 25h7M30 19h7M30 25h7" opacity=".6"/>`),
+  hund: s(`<path d="M12 18c0-6 4-10 12-10s12 4 12 10v8c0 8-5 14-12 14s-12-6-12-14z"/><path d="M12 18 6 14l2 12 5-2M36 18l6-4-2 12-5-2"/><circle cx="19" cy="22" r="1.6"/><circle cx="29" cy="22" r="1.6"/><path d="M21 30c2 2 4 2 6 0M24 27v3"/>`),
   sonstiges: s(`<path d="M24 6l3.5 9.5L37 19l-9.5 3.5L24 32l-3.5-9.5L11 19l9.5-3.5z"/><path d="M37 30l1.6 4.4L43 36l-4.4 1.6L37 42l-1.6-4.4L31 36l4.4-1.6z"/><path d="M10 31l1 2.8 2.8 1-2.8 1L10 39l-1-2.8L6 35l3-1z"/>`),
 };
 
@@ -31,6 +33,7 @@ export const UI = {
   download: s(`<path d="M24 6v24M15 21l9 9 9-9M8 40h32"/>`),
   x: s(`<path d="M12 12l24 24M36 12 12 36"/>`),
   wifi: s(`<path d="M6 18a26 26 0 0 1 36 0M12 25a17 17 0 0 1 24 0M18 32a8 8 0 0 1 12 0"/><circle cx="24" cy="38" r="1.5"/>`),
+  chat: s(`<path d="M8 10h32a3 3 0 0 1 3 3v18a3 3 0 0 1-3 3H22l-9 7v-7H8a3 3 0 0 1-3-3V13a3 3 0 0 1 3-3z"/><path d="M14 20h20M14 26h12" opacity=".6"/>`),
   coin: s(`<ellipse cx="24" cy="14" rx="15" ry="6"/><path d="M9 14v8c0 3.3 6.7 6 15 6s15-2.7 15-6v-8"/><path d="M9 22v8c0 3.3 6.7 6 15 6s15-2.7 15-6v-8"/><path d="M9 30v6c0 3.3 6.7 6 15 6s15-2.7 15-6v-6"/>`),
   link: s(`<path d="M20 28a8 8 0 0 0 11.3 0l6-6a8 8 0 0 0-11.3-11.3l-2 2"/><path d="M28 20a8 8 0 0 0-11.3 0l-6 6a8 8 0 0 0 11.3 11.3l2-2"/>`),
   qr: s(`<rect x="7" y="7" width="13" height="13" rx="2"/><rect x="28" y="7" width="13" height="13" rx="2"/><rect x="7" y="28" width="13" height="13" rx="2"/><path d="M28 28h5v5h-5zM36 36h5v5h-5zM36 28h5M28 41h3"/>`),
@@ -102,6 +105,20 @@ export const CATEGORIES = [
     ],
   },
   {
+    id: "lernen", title: "Lernen", emoji: "📚", hint: "Schule & Hausaufgaben",
+    fields: [
+      { key: "fach", type: "choice", label: "Fach", options: ["Mathe", "Deutsch", "Englisch", "Französisch", "Bio", "Hausaufgaben", "Anderes"], def: "Mathe" },
+      { key: "thema", type: "text", label: "Thema (optional)", placeholder: "z. B. Bruchrechnen S. 42", def: "" },
+    ],
+  },
+  {
+    id: "hund", title: "Hund", emoji: "🐕", hint: "Wuff!",
+    fields: [
+      { key: "aufgabe", type: "choice", label: "Was ist zu tun?", options: ["Gassi gehen", "Füttern", "Wasser auffüllen", "Bürsten", "Spielen"], def: "Gassi gehen" },
+      { key: "runde", type: "choice", label: "Runde", options: ["Kurz", "Mittel", "Lang"], def: "Mittel" },
+    ],
+  },
+  {
     id: "sonstiges", title: "Sonstiges", emoji: "✨", hint: "Eigener Wunsch",
     fields: [
       { key: "titel", type: "text", label: "Was soll geliefert werden?", placeholder: "z. B. Ladekabel holen", def: "", required: true },
@@ -119,6 +136,8 @@ export function defaults(cat) {
 
 export function titleFor(catId, details) {
   if (catId === "sonstiges" && details.titel?.trim()) return details.titel.trim().slice(0, 60);
+  if (catId === "lernen") return `${details.fach === "Hausaufgaben" ? "Hausaufgaben" : `${details.fach || ""} lernen`}`.trim();
+  if (catId === "hund") return details.aufgabe || "Hund";
   return CAT[catId]?.title || "Auftrag";
 }
 
@@ -153,6 +172,12 @@ export function summarize(catId, d) {
     case "muell":
       p.push((d.tonnen || []).join(" + ") || "Restmüll");
       if (d.tuete) p.push("neue Tüte");
+      break;
+    case "lernen":
+      if (d.thema) p.push(d.thema);
+      break;
+    case "hund":
+      if (d.aufgabe === "Gassi gehen") p.push(`${d.runde}e Runde`.replace("Mittele", "Mittlere"));
       break;
     case "einkaufen": {
       const items = (d.liste || "").split(/\n|,/).map((x) => x.trim()).filter(Boolean);
@@ -192,9 +217,31 @@ export const PRIORITIES = [
 ];
 
 export const STATUS = {
+  geplant: { label: "Geplant", step: 0 },
   angefordert: { label: "Angefordert", step: 0 },
   angenommen: { label: "Angenommen", step: 1 },
   unterwegs: { label: "Unterwegs", step: 2 },
   abgeliefert: { label: "Abgeliefert", step: 3 },
   storniert: { label: "Storniert", step: -1 },
+};
+
+// Ober-Kategorien mit Farbe & Icon
+export const GROUPS = [
+  { id: "haushalt", label: "Haushalt", emoji: "🏠", color: "#34f5a1" },
+  { id: "schule", label: "Schule/Lernen", emoji: "📚", color: "#6be4ff" },
+  { id: "essen", label: "Getränke & Essen", emoji: "☕", color: "#f5c451" },
+  { id: "hund", label: "Hund", emoji: "🐕", color: "#ffa36b" },
+  { id: "einkaufen", label: "Einkaufen", emoji: "🛒", color: "#c9a0ff" },
+  { id: "sonstiges", label: "Sonstiges", emoji: "⭐", color: "#9b97a9" },
+];
+export const GROUP = Object.fromEntries(GROUPS.map((g) => [g.id, g]));
+export const GROUP_OF = { kaffee: "essen", tee: "essen", wasser: "essen", snack: "essen", aufraeumen: "haushalt", muell: "haushalt", einkaufen: "einkaufen", lernen: "schule", hund: "hund", sonstiges: "sonstiges" };
+
+// Vorschlaege fuer Checklisten
+export const CHECKLIST_PRESETS = {
+  aufraeumen: ["Bett machen", "Boden frei", "Schreibtisch aufräumen", "Wäsche in den Korb"],
+  muell: ["Mülleimer leeren", "Neue Tüte einlegen"],
+  hund: ["Leine & Kotbeutel", "Wasser auffüllen"],
+  lernen: ["Aufgaben lesen", "Üben", "Kontrollieren"],
+  einkaufen: [],
 };

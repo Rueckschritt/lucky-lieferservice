@@ -204,6 +204,8 @@ class SupabaseBackend {
       .on("postgres_changes", { event: "*", schema: "public", table: "vouchers" }, (p) => this.tableListeners?.forEach((cb) => cb("vouchers", p)))
       .on("postgres_changes", { event: "*", schema: "public", table: "recurring_orders" }, (p) => this.tableListeners?.forEach((cb) => cb("recurring_orders", p)))
       .on("postgres_changes", { event: "*", schema: "public", table: "weekly_reports" }, (p) => this.tableListeners?.forEach((cb) => cb("weekly_reports", p)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "chat_messages" }, (p) => this.tableListeners?.forEach((cb) => cb("chat_messages", p)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "chat_reads" }, (p) => this.tableListeners?.forEach((cb) => cb("chat_reads", p)))
       .on("postgres_changes", { event: "*", schema: "public", table: "app_settings" }, (p) => {
         if (p.new?.key === "family") this.settingsListeners.forEach((cb) => cb({ ...DEFAULT_SETTINGS, ...p.new.value }));
       })

@@ -82,7 +82,7 @@ def main():
     token = os.environ.get("SUPABASE_ACCESS_TOKEN") or getpass.getpass("Access Token (sbp_…, wird nicht angezeigt): ").strip()
 
     print("1/4 Datenbank-Schema …")
-    for f in ("schema.sql", "migration_002_profile_tips.sql", "migration_003_v3.sql"):
+    for f in ("schema.sql", "migration_002_profile_tips.sql", "migration_003_v3.sql", "migration_004_v4.sql", "migration_005_gutscheine.sql"):
         sql = open(os.path.join(ROOT, "supabase", f), encoding="utf-8").read()
         if "{{" in sql:  # Platzhalter fuer Server-Aufrufe (pg_net)
             keys_list = call("GET", f"/projects/{ref}/api-keys?reveal=false", token) or []

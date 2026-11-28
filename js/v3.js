@@ -1,11 +1,12 @@
 // Lucky Industries – Version 3: Schnellbestellung, Wiederholungen, Fotos, Rekorde, Punkte, Shop,
 // Gutscheine, Wochenbericht, Saison-Themes, Sound-Einstellungen.
 // Wird von app.js mit einem Kontext-Objekt (Helfer & Zustand) initialisiert.
-import { CAT, CATEGORIES, ICONS, UI, summarize, titleFor } from "./catalog.js";
+import { CAT, CATEGORIES, ICONS, UI, summarize, titleFor, GROUP_OF } from "./catalog.js";
 import { favorites, records, isNewRecord, scheduleText, voucherStatus, VOUCHER_LABEL, POINT_RULES, WD } from "./logic.js";
 import { play, playOrderSound, setVolume, SOUND_CHOICES, DEFAULT_SOUNDS, unlockAudio, confetti, coins, sparkle, vibrate } from "./effects.js";
 import { THEMES, detectTheme, applyTheme } from "./themes.js";
 import { euro } from "./tips.js";
+import * as V5 from "./v5.js";
 
 let C; // Kontext aus app.js
 export function initV3(ctx) {
@@ -102,6 +103,8 @@ function orderFromTile(t) {
     category: t.category, title: t.title, icon: t.icon || CAT[t.category]?.emoji || "📦", orderer: ordererName(),
     details: t.details, summary: t.summary || summarize(t.category, t.details), note: t.note || null,
     time_limit_sec: t.time_limit_sec || 600, priority: t.priority || "normal", photo_required: !!t.photo_required,
+    timer_kind: t.timer_kind || (t.category === "lernen" ? "kein" : "minuten"), group_id: t.group_id || GROUP_OF[t.category] || "sonstiges",
+    checklist: t.checklist || [], study_minutes: t.study_minutes || (t.category === "lernen" ? 45 : null),
   };
 }
 
@@ -153,6 +156,11 @@ export function openOrderModal(prefill = {}) {
     details: prefill.details ? structuredClone(prefill.details) : f.details,
     limit: prefill.time_limit_sec || f.limit,
     prio: prefill.priority || "normal",
+    timerKind: prefill.timer_kind || undefined,
+    group: prefill.group_id || undefined,
+    checklist: prefill.checklist ? prefill.checklist.map((c) => ({ t: c.t, done: false })) : undefined,
+    studyMinutes: prefill.study_minutes ?? undefined,
+    attachments: prefill.attachments ? [...prefill.attachments] : undefined,
     photo: !!prefill.photo_required,
     note: prefill.note || "",
     orderer: prefill.orderer || ordererName(),
@@ -211,7 +219,9 @@ export async function beforeSend(order, f, btn) {
   const days = r.kind === "taeglich" ? [1, 2, 3, 4, 5, 6, 7] : [...r.days].sort();
   if (!days.length) { C.toast("Tag fehlt", "Bitte mindestens einen Wochentag wählen.", { tone: "red", icon: "📅" }); return false; }
   if (r.kind === "woechentlich" && days.length !== 1) { C.toast("Wöchentlich", "Bitte genau einen Wochentag wählen.", { tone: "red", icon: "📅" }); return false; }
-  const template = { category: order.category, title: order.title, icon: order.icon, details: order.details, summary: order.summary, note: order.note, time_limit_sec: order.time_limit_sec, priority: order.priority, photo_required: order.photo_required };
+  const template = { category: order.category, title: order.title, icon: order.icon, details: order.details, summary: order.summary, note: order.note, time_limit_sec: order.time_limit_sec, priority: order.priority, photo_required: order.photo_required,
+    timer_kind: order.timer_kind, group_id: order.group_id, checklist: order.checklist, study_minutes: order.study_minutes, attachments: order.attachments };
+  if (order.starts_at) { C.toast("Hinweis", "Bei Wiederholungen bestimmt die Uhrzeit der Wiederholung den Start.", { icon: "🔁" }); }
   btn.disabled = true;
   try {
     const rec = await C.backend.rpc("recurring_save", { p_token: C.state.session.token, p_id: f.recurringId, p_orderer: order.orderer, p_template: template, p_kind: r.kind, p_weekdays: days, p_time: r.time });
@@ -430,7 +440,7 @@ function updateSegBadge() {
 const rewardsArr = () => [...C.state.rewards.values()].sort((a, b) => a.price - b.price);
 export const vouchersArr = () => {
   const order = { angefragt: 0, aktiv: 1, abgelaufen: 2, eingeloest: 3, abgelehnt: 4 };
-  let list = [...C.state.vouchers.values()];
+  let list = [...C.state.vouchers.values()].filter((v) => (v.direction || "an_lieferant") === "an_lieferant");
   if (C.state.role === "lieferant" && C.myProfile()) list = list.filter((v) => v.profile_id === C.myProfile().id);
   return list.sort((a, b) => order[voucherStatus(a)] - order[voucherStatus(b)] || new Date(b.created_at) - new Date(a.created_at));
 };
@@ -490,7 +500,7 @@ function vouchersHTML() {
   const f = C.state.voucherFilter || "alle";
   let list = vouchersArr();
   if (f !== "alle") list = list.filter((v) => voucherStatus(v) === f);
-  return `<div class="filters"><div class="seg-chips">${[["alle", "Alle"], ["aktiv", "Aktiv"], ["angefragt", "Angefragt"], ["eingeloest", "Eingelöst"], ["abgelaufen", "Abgelaufen"]].map(([id, l]) => `<button class="chip chip-sm ${f === id ? "on" : ""}" data-action="voucher-filter" data-value="${id}">${l}</button>`).join("")}</div>
+  return `${V5.sectionHTML()}<div class="filters"><div class="seg-chips">${[["alle", "Alle"], ["aktiv", "Aktiv"], ["angefragt", "Angefragt"], ["eingeloest", "Eingelöst"], ["abgelaufen", "Abgelaufen"]].map(([id, l]) => `<button class="chip chip-sm ${f === id ? "on" : ""}" data-action="voucher-filter" data-value="${id}">${l}</button>`).join("")}</div>
       ${isL ? "" : `<button class="btn btn-gold btn-sm" data-action="voucher-gift">🎁 Gutschein verschenken</button>`}</div>
     ${list.length ? `<div class="voucher-list">${list.map((v) => voucherHTML(v)).join("")}</div>`
       : `<div class="empty"><div class="empty-art">🎟️</div><h2>${isL ? "Noch keine Gutscheine" : "Keine Gutscheine"}</h2><p>${isL ? "Sammle Punkte und kauf dir im Shop etwas Schönes." : "Verschenke einen Gutschein oder warte, bis der Lieferant im Shop einkauft."}</p></div>`}`;
@@ -820,6 +830,7 @@ export async function onTable(table, p) {
   } else if (table === "vouchers" && row?.id) {
     const prev = C.state.vouchers.get(row.id);
     C.state.vouchers.set(row.id, row);
+    if (V5.onVoucher(row, prev)) { C.updateView(); return; }
     if (C.state.loaded) {
       if (!isL && row.status === "angefragt" && prev?.status !== "angefragt") {
         C.toast(`🎟️ ${row.owner_name} möchte einlösen`, `${row.emoji} ${row.title}`, { icon: "🎟️", timeout: 9000, action: { label: "Ansehen", fn: () => { C.state.rewardSeg = "gutscheine"; C.setTab("trinkgeld"); C.mountView(); } } });
