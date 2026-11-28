@@ -6,8 +6,9 @@ import { platform, registerSW, enablePush, refreshPush, disablePush, permission,
 import { computeStats, onTime, duration } from "./stats.js";
 import { buildMessage, orderNo, mmss, TARGET } from "./messages.js";
 import { euro, parseEuro, tipStatus, openCents, computeTipStats } from "./tips.js";
+import * as V3 from "./v3.js";
 
-const VERSION = "2.0.0";
+const VERSION = "3.0.0";
 const backend = createBackend();
 window.__lucky = { backend }; // fuer Tests in der Konsole
 
@@ -93,6 +94,15 @@ const state = {
   tips: new Map(),
   profiles: [],
   tipFilter: "alle",
+  points: [],
+  rewards: new Map(),
+  vouchers: new Map(),
+  recurring: new Map(),
+  reports: [],
+  expanded: new Set(),
+  rewardSeg: "trinkgeld",
+  voucherFilter: "alle",
+  quickWho: null,
   tipChart: "woche",
   pauseLine: pick([
     "Zeit für einen Snack. Für sich selbst, ausnahmsweise.",
@@ -134,13 +144,13 @@ const TABS = {
     { id: "bestellen", label: "Bestellen", icon: UI.plus },
     { id: "aktiv", label: "Live", icon: UI.box, badge: () => openOrders().length + unrated().length },
     { id: "verlauf", label: "Verlauf", icon: UI.history },
-    { id: "trinkgeld", label: "Trinkgeld", icon: UI.coin, server: true },
+    { id: "trinkgeld", label: "Belohnung", icon: UI.coin, server: true, badge: () => [...state.vouchers.values()].filter((v) => v.status === "angefragt").length },
     { id: "statistik", label: "Lieferant", icon: UI.trophy },
     { id: "einstellungen", label: "Mehr", icon: UI.settings },
   ],
   lieferant: [
     { id: "auftraege", label: "Aufträge", icon: UI.box, badge: () => openOrders().length },
-    { id: "trinkgeld", label: "Trinkgeld", icon: UI.coin, server: true, badge: () => myTips().filter((t) => tipStatus(t) !== "ausgezahlt").length },
+    { id: "trinkgeld", label: "Belohnung", icon: UI.coin, server: true, badge: () => myTips().filter((t) => tipStatus(t) !== "ausgezahlt").length },
     { id: "statistik", label: "Statistik", icon: UI.stats },
     { id: "verlauf", label: "Verlauf", icon: UI.history },
     { id: "einstellungen", label: "Mehr", icon: UI.settings },
@@ -227,12 +237,12 @@ function setTab(tab) {
 }
 
 const VIEWS = {
-  bestellen: { mount: mountOrderForm },
+  bestellen: { mount: (v) => (serverMode() ? V3.mountQuick(v) : mountOrderForm(v)), update: () => serverMode() && V3.updateQuick() },
   aktiv: { mount: mountLiveList, update: updateLiveList },
   auftraege: { mount: mountLiveList, update: updateLiveList },
   verlauf: { mount: mountHistory, update: updateHistory },
   statistik: { mount: mountStats, update: updateStats },
-  trinkgeld: { mount: mountTips, update: updateTips },
+  trinkgeld: { mount: V3.mountReward, update: V3.updateReward },
   einstellungen: { mount: mountSettings, update: updateSettings },
 };
 
@@ -244,11 +254,14 @@ function mountView() {
   view.classList.add("view-enter");
   VIEWS[state.tab]?.mount(view);
   tick();
+  V3.fillPhotos();
+  if (state.tab === "einstellungen") V3.loadReportPush();
 }
 function updateView() {
   updateBadges();
   VIEWS[state.tab]?.update?.($("#view"));
   tick();
+  V3.fillPhotos();
 }
 
 // ------------------------------------------------------------------ Auftragskarte
@@ -287,10 +300,20 @@ function trackerHTML(o) {
     ["Abgeliefert", o.delivered_at, UI.box],
   ];
   const cur = STATUS[o.status].step;
+  const open = state.expanded.has(o.id);
+  const last = [...steps].reverse().find((x) => x[1]);
+  return `<div class="trk ${open ? "open" : ""}" data-action="track-toggle" data-id="${o.id}" role="button" tabindex="0" aria-expanded="${open}" title="Antippen für Details">
+    <div class="trk-bar" style="--progress:${cur / 3}"><i class="trk-fill"></i>${[0, 1, 2, 3].map((i) => `<i class="trk-dot ${i <= cur ? "on" : ""}" style="left:${(i / 3) * 100}%"></i>`).join("")}<i class="trk-scooter">${cur === 3 ? "📦" : "🛵"}</i></div>
+    <div class="trk-row"><b>${steps[cur][0]}</b><small>${last ? fmtTime(last[1]) : ""} <span class="trk-caret">▾</span></small></div>
+    ${open ? trackerFullHTML(o, steps, cur) : ""}
+  </div>`;
+}
+
+function trackerFullHTML(o, steps, cur) {
   return `<div class="tracker" style="--progress:${cur / 3}">
     <div class="tr-line"><i class="tr-fill"></i><i class="tr-runner">${cur === 3 ? "📦" : "🛵"}</i></div>
     <ol>${steps.map((s, i) => `<li class="${i < cur || cur === 3 ? "done" : i === cur ? "current" : ""}">
-      <span class="tr-dot">${s[2]}</span><span class="tr-label">${s[0]}</span><span class="tr-time">${s[1] ? fmtTime(s[1]) : "–"}</span></li>`).join("")}</ol>
+      <span class="tr-dot">${s[2]}</span><span class="tr-label">${s[0]}</span><span class="tr-time">${s[1] ? fmtTime(s[1]) : "–"}</span>${i > 0 && s[1] && steps[i - 1][1] ? `<span class="tr-dur">+${mmss((new Date(s[1]) - new Date(steps[i - 1][1])) / 1000)}</span>` : ""}</li>`).join("")}</ol>
   </div>`;
 }
 
@@ -392,6 +415,8 @@ function orderCardHTML(o, readonly = false) {
       ${chips.length ? `<ul class="chips-list">${chips.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
       ${items.length ? `<ul class="shoplist">${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : ""}
       ${o.note ? `<blockquote class="oc-note">${esc(o.note)}</blockquote>` : ""}
+      ${o.photo_path ? `<button class="oc-photo" data-action="photo-view" data-id="${o.id}" aria-label="Foto ansehen"><img data-photo="${o.id}" alt="Foto der Lieferung"><span>📸 Foto</span></button>` : o.photo_required && o.status !== "abgeliefert" && o.status !== "storniert" ? `<span class="badge photo-req">📸 Foto beim Abliefern</span>` : ""}
+      ${o.recurring_id ? `<span class="badge rec-badge">🔁 automatisch</span>` : ""}
     </div>
     ${timerHTML(o)}
   </div>
@@ -489,7 +514,7 @@ function updateLiveList() {
   } else empty.innerHTML = "";
   const s = computeStats(state.orders.values());
   $("#live-kpi").innerHTML = isL
-    ? `<span class="mini-kpi"><b>${fmtNum(s.avg)}</b><small>Ø ⭐</small></span><span class="mini-kpi"><b>${s.streak}</b><small>Serie 🔥</small></span>`
+    ? `${V3.pointsPillHTML()}<span class="mini-kpi"><b>${fmtNum(s.avg)}</b><small>Ø ⭐</small></span><span class="mini-kpi"><b>${s.streak}</b><small>Serie 🔥</small></span>`
     : `<span class="mini-kpi"><b>${openOrders().length}</b><small>offen</small></span>`;
 }
 
@@ -579,6 +604,7 @@ function mountOrderForm(view) {
         <div class="step"><h3><span class="num">5</span>Priorität</h3>
           <div class="prio-seg" id="prio">${PRIORITIES.map((p) => `<button type="button" class="prio-btn p-${p.id} ${p.id === f.prio ? "on" : ""}" data-action="prio" data-value="${p.id}"><span>${p.emoji}</span>${p.label}</button>`).join("")}</div>
         </div>
+        ${serverMode() ? V3.extraStepsHTML() : ""}
       </form>
       <aside class="order-side">
         <div id="preview">${previewHTML()}</div>
@@ -618,6 +644,7 @@ async function sendOrder(btn) {
     time_limit_sec: limitSec(),
     priority: f.prio,
   };
+  if (serverMode() && (await V3.beforeSend(order, f, btn)) === false) return;
   btn.disabled = true;
   btn.classList.add("sending");
   try {
@@ -634,6 +661,7 @@ async function sendOrder(btn) {
     flyBox(btn);
     backend.notify("new", saved);
     setTimeout(() => {
+      V3.closeOrderModal();
       state.form = newForm();
       setTab("aktiv");
       toast(`${orderNo(saved.id)} ist raus!`, `${saved.icon} ${saved.title} – der Lieferant wird benachrichtigt.`, { icon: "🚀", tone: "gold" });
@@ -723,17 +751,19 @@ function updateStats() {
   if (!body || !state.loaded) return;
   const s = allStats();
   const ts = s.tipStats;
-  const key = JSON.stringify([s.deliveredCount, s.ratedCount, s.avg, s.streak, s.openCount, ts.total, ts.received, ts.count, state.tipChart]);
+  const key = JSON.stringify([s.deliveredCount, s.ratedCount, s.avg, s.streak, s.openCount, ts.total, ts.received, ts.count, state.tipChart, state.reports.length, state.reports[0]?.id]);
   if (key === lastStatsKey) return;
   lastStatsKey = key;
   if (!s.deliveredCount) {
-    body.innerHTML = `<div class="empty"><div class="empty-art">🏆</div><h2>Noch keine Lieferungen</h2><p>Die Statistik wartet auf ihren ersten Helden.</p></div>${serverMode() && ts.count ? tipStatsHTML(ts) : ""}${badgesHTML(s)}`;
+    body.innerHTML = `${V3.reportsCardHTML()}<div class="empty"><div class="empty-art">🏆</div><h2>Noch keine Lieferungen</h2><p>Die Statistik wartet auf ihren ersten Helden.</p></div>${serverMode() && ts.count ? tipStatsHTML(ts) : ""}${badgesHTML(s)}`;
     return;
   }
   const pct = Math.round((s.onTimeCount / s.deliveredCount) * 100);
   const maxDay = Math.max(1, ...s.days.map((d) => d.count));
   const people = Object.entries(s.byPerson).sort((a, b) => b[1].count - a[1].count);
   body.innerHTML = `
+  ${V3.reportsCardHTML()}
+  ${V3.recordsCardHTML()}
   <div class="stats-grid">
     <div class="card hero-stat">
       <p class="eyebrow">Durchschnittsbewertung</p>
@@ -1294,6 +1324,7 @@ function profileCardHTML() {
     <div class="pc-head"><span class="avatar xl">${esc(p.name.slice(0, 1))}</span><div><b>${esc(p.name)}</b><small>${p.role === "lieferant" ? "🛵 Lieferant" : "👑 Auftraggeber"} · dieses Gerät: ${deviceIcon(state.session.device.kind)} ${esc(state.session.device.name)}</small></div></div>
     <div class="set-row"><div><b>${UI.link} Gerät verknüpfen</b><small>Code + QR-Code für ein weiteres Gerät (10 Min. gültig)</small></div><button class="btn btn-gold btn-sm" data-action="link-device">Code zeigen</button></div>
     <div class="set-row"><div><b>Meine Geräte</b><small>Alle Geräte dieses Profils, Push an/aus, entfernen</small></div><button class="btn btn-ghost btn-sm" data-action="my-devices">Anzeigen</button></div>
+    ${V3.profileExtraHTML()}
     <div class="set-row"><div><b>Abmelden</b><small>Dieses Gerät vom Profil trennen</small></div><button class="btn btn-ghost btn-sm" data-action="logout">Abmelden</button></div>
   </div>`;
 }
@@ -1325,13 +1356,11 @@ function mountSettings(view) {
         ${platform.needsInstallForPush ? `<button class="btn btn-gold btn-sm" data-action="install-guide">Anleitung</button>` : `<button class="btn btn-gold btn-sm" data-action="enable-push">${pcls === "ok" ? "Neu anmelden" : "Aktivieren"}</button>`}</div>
       <div class="set-row"><div><b>Test</b><small>Schickt eine Probe-Nachricht an dieses Gerät</small></div><button class="btn btn-ghost btn-sm" data-action="test-push">Test senden</button></div>
       ${pcls === "ok" && backend.mode !== "demo" ? `<div class="set-row"><div><b>Abmelden</b><small>Keine Push-Nachrichten mehr auf diesem Gerät</small></div><button class="btn btn-ghost btn-sm" data-action="disable-push">Abmelden</button></div>` : ""}
+      ${V3.reportPushRowHTML()}
       <div class="devices" id="devices"></div>
     </div>
-    <div class="card set-card">
-      <h3 class="card-title">${UI.sound} Sound</h3>
-      <label class="set-row"><div><b>Sounds</b><small>Beim neuen Auftrag, Abliefern und Bewerten</small></div><input type="checkbox" class="switch" id="sound-toggle" ${state.sound ? "checked" : ""}></label>
-      <div class="set-row"><div><b>Probehören</b></div><div class="btn-row"><button class="btn btn-ghost btn-sm" data-action="sound-test" data-s="neu">Neu</button><button class="btn btn-ghost btn-sm" data-action="sound-test" data-s="alarm">SOFORT</button><button class="btn btn-ghost btn-sm" data-action="sound-test" data-s="geliefert">Geliefert</button></div></div>
-    </div>
+    ${V3.soundCardHTML()}
+    ${V3.themeCardHTML()}
     ${isA ? `<div class="card set-card">
       <h3 class="card-title">👨‍👩‍👦 Familie</h3>
       <div class="set-row col"><div><b>Namen der Auftraggeber</b><small>Gilt für alle Geräte</small></div>
@@ -1356,8 +1385,9 @@ function mountSettings(view) {
 }
 
 function updateSettings(view) {
-  if (view.contains(document.activeElement) && document.activeElement.matches("input,textarea")) return;
+  if (view.contains(document.activeElement) && document.activeElement.matches("input,textarea,select")) return;
   mountSettings(view);
+  V3.loadReportPush();
 }
 
 async function loadDevices() {
@@ -1557,17 +1587,19 @@ function showOrderModal(id) {
   if (!o) return;
   const m = openModal(`<article class="${cardClass(o)} in-modal">${orderCardHTML(o, true)}</article>`, { cls: "order-modal" });
   tick();
+  V3.fillPhotos();
   return m;
 }
 
 // ------------------------------------------------------------------ Aktionen
-async function changeStatus(btn, id, to) {
+async function changeStatus(btn, id, to, extra = {}) {
   const o = state.orders.get(id);
   if (!o) return;
+  if (to === "abgeliefert" && o.photo_required && !extra.photo_path) return V3.photoDeliver(o, btn);
   btn.disabled = true;
   btn.classList.add("loading");
   try {
-    const patch = { status: to };
+    const patch = { status: to, ...extra };
     if (myProfile()?.role === "lieferant") patch.courier_profile_id = myProfile().id;
     const saved = await backend.updateOrder(id, patch);
     applyOrder(saved, true);
@@ -1578,6 +1610,7 @@ async function changeStatus(btn, id, to) {
       confetti({ x: r.left + r.width / 2, y: r.top });
       play("geliefert", state.sound);
       vibrate([40, 60, 40]);
+      V3.recordCheck(saved);
       toast(onTime(saved) ? "Pünktlich geliefert! 🎉" : "Geliefert – knapp drüber ⏰", onTime(saved) ? "Die Serie lebt. Jetzt auf die Bewertung warten…" : "Nächstes Mal klappt's!", { icon: "📦", tone: onTime(saved) ? "green" : "gold" });
       checkNewAchievements();
     } else {
@@ -1848,7 +1881,8 @@ document.addEventListener("click", (e) => {
   unlockAudio();
   const el = e.target.closest("[data-action]");
   if (!el || el.disabled) return;
-  const fn = CLICK[el.dataset.action];
+  if (el.dataset.seg) state.rewardSeg = el.dataset.seg;
+  const fn = CLICK[el.dataset.action] || V3.CLICK[el.dataset.action];
   if (fn) { e.preventDefault(); fn(el, e); }
 });
 document.addEventListener("keydown", (e) => {
@@ -1858,6 +1892,7 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("input", (e) => {
   const t = e.target;
+  if (V3.onInput(t)) return;
   if (t.dataset.field && state.form && t.closest("#order-form")) {
     const f = CAT[state.form.cat].fields.find((x) => x.key === t.dataset.field);
     if (!f) return;
@@ -1878,6 +1913,7 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   const t = e.target;
+  if (V3.onFormChange(t) || V3.onChange(t)) return;
   if (t.id === "sound-toggle") { state.sound = t.checked; LS.set("sound", t.checked ? "on" : "off"); if (t.checked) play("status", true); }
   if (t.id === "device-name") {
     state.device = t.value.trim() || guessDevice();
@@ -1929,7 +1965,7 @@ function announce(o, prev) {
     if (isL && o.status === "angefordert") {
       const m = buildMessage("new", o);
       toast(m.title, m.body, { icon: o.icon, tone: o.priority === "sofort" ? "red" : "gold", timeout: 9000, action: state.tab !== "auftraege" ? { label: "Ansehen", fn: () => setTab("auftraege") } : null });
-      play(o.priority === "sofort" ? "alarm" : "neu", state.sound);
+      V3.orderSound(o.priority);
       vibrate(o.priority === "sofort" ? [100, 50, 100, 50, 200] : [80, 40, 80]);
     }
     return;
@@ -1980,6 +2016,12 @@ async function reloadAll() {
 }
 
 // ------------------------------------------------------------------ Start
+V3.initV3({
+  state, backend, $, $$, esc, LS, toast, openModal, closeModal, confirmDialog, promptDialog, setTab, updateView, mountView,
+  mountOrderForm, newForm, changeStatus, ordersArr, myProfile, serverMode, orderNo, fmtTime, fmtDate, rel, mmss,
+  mountTips, updateTips,
+});
+
 async function init() {
   registerSW().then((reg) => {
     if (!reg) return;
@@ -1995,13 +2037,14 @@ async function init() {
   navigator.serviceWorker?.addEventListener("message", (e) => {
     if (e.data?.type === "push") window.__lastPush = e.data.payload;
     if (e.data?.type === "open-order") { const id = e.data.orderId; if (id) setTimeout(() => highlight(id), 300); }
+    if (e.data?.type === "accept") V3.acceptFromPush(Number(e.data.orderId));
   });
 
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); state.installPrompt = e; if (state.tab === "einstellungen") mountView(); });
   window.addEventListener("resize", moveGlider);
 
   backend.onStatus((s) => { state.conn = s; renderConn(); });
-  backend.onChange((o, kind) => { if (kind === "reload") reloadAll(); else if (o) applyOrder(o); });
+  backend.onChange((o, kind) => { if (kind === "reload") { reloadAll(); V3.loadAll().then(updateView); } else if (o) applyOrder(o); });
   backend.onSettings((s) => {
     state.settings = s;
     if (state.tab === "bestellen" && $("#who") && state.form) {
@@ -2011,6 +2054,7 @@ async function init() {
     if (state.tab === "einstellungen") updateSettings($("#view"));
   });
   backend.onTips((t) => applyTip(t));
+  backend.onTable((table, p) => V3.onTable(table, p));
   backend.onProfiles(() => backend.listProfiles().then((p) => { state.profiles = p; }).catch(() => {}));
   backend.onNotify(async (type, o) => {
     // Demo-Modus: Benachrichtigung zeigen, wenn diese Rolle gemeint ist
@@ -2054,6 +2098,18 @@ async function init() {
     showOnboarding();
   }
   await reloadAll();
+  await V3.loadAll();
+  updateView();
+  V3.refreshTheme();
+  {
+    const ps = new URLSearchParams(location.search);
+    const acc = Number(ps.get("accept"));
+    if (acc) V3.acceptFromPush(acc);
+    const rep = Number(ps.get("report"));
+    if (rep) setTimeout(() => V3.openReport(rep), 400);
+    if (ps.get("seg")) { state.rewardSeg = ps.get("seg"); if (state.tab === "trinkgeld") mountView(); }
+    if (acc || rep || ps.get("seg") || ps.get("tab")) history.replaceState(null, "", location.pathname);
+  }
 
   const q = new URLSearchParams(location.search).get("order");
   if (q) setTimeout(() => highlight(Number(q)), 400);

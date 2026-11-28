@@ -1,0 +1,70 @@
+// Lucky Industries – Edge Function "family-photo"
+// Fotos beim Abliefern: privat in Supabase Storage. Nur verknuepfte Geraete der Familie
+// bekommen (zeitlich begrenzte) signierte Links zum Hochladen bzw. Ansehen.
+//
+//   { action: "upload", token, orderId }  -> { path, signedToken }   (nur Lieferanten-Geraete)
+//   { action: "view",   token, orderIds } -> { urls: { [orderId]: url } }
+
+const BUCKET = "delivery-photos";
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const env = (n) => globalThis.Deno?.env.get(n) || "";
+const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+function headers(extra = {}) {
+  const key = env("SUPABASE_SERVICE_ROLE_KEY");
+  const h = { apikey: key, "Content-Type": "application/json", ...extra };
+  if (key.startsWith("eyJ")) h.Authorization = `Bearer ${key}`;
+  return h;
+}
+
+async function call(path, body, method = "POST") {
+  const res = await fetch(`${env("SUPABASE_URL")}${path}`, { method, headers: headers(), body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${res.status}: ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+export async function handler(req) {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  try {
+    const { action, token, orderId, orderIds } = await req.json();
+    const who = await call("/rest/v1/rpc/token_profile", { p_token: String(token || "") });
+    if (!who) return json({ error: "Dieses Gerät ist nicht verknüpft." }, 403);
+
+    if (action === "upload") {
+      if (who.role !== "lieferant") return json({ error: "Nur der Lieferant lädt Fotos hoch." }, 403);
+      const id = Number(orderId);
+      const [o] = await call(`/rest/v1/orders?id=eq.${id}&select=id,status`, null, "GET");
+      if (!o) return json({ error: "Auftrag nicht gefunden." }, 404);
+      if (o.status === "abgeliefert" || o.status === "storniert") return json({ error: "Auftrag ist schon abgeschlossen." }, 409);
+      const path = `orders/${id}/${crypto.randomUUID()}.jpg`;
+      const r = await call(`/storage/v1/object/upload/sign/${BUCKET}/${path}`, {});
+      const signedToken = new URL(r.url, "http://x").searchParams.get("token");
+      return json({ path, signedToken });
+    }
+
+    if (action === "view") {
+      const ids = (Array.isArray(orderIds) ? orderIds : [orderId]).map(Number).filter(Number.isFinite).slice(0, 50);
+      if (!ids.length) return json({ urls: {} });
+      const rows = await call(`/rest/v1/orders?id=in.(${ids.join(",")})&photo_path=not.is.null&select=id,photo_path`, null, "GET");
+      const urls = {};
+      if (rows.length) {
+        const signed = await call(`/storage/v1/object/sign/${BUCKET}`, { expiresIn: 3600, paths: rows.map((r) => r.photo_path) });
+        for (const r of rows) {
+          const s = signed.find((x) => x.path === r.photo_path);
+          if (s?.signedURL) urls[r.id] = `${env("SUPABASE_URL")}/storage/v1${s.signedURL}`;
+        }
+      }
+      return json({ urls });
+    }
+    return json({ error: "Unbekannte Aktion" }, 400);
+  } catch (e) {
+    return json({ error: String(e?.message || e) }, 500);
+  }
+}
+
+globalThis.Deno?.serve?.(handler);

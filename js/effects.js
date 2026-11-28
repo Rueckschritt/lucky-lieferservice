@@ -110,7 +110,11 @@ export function unlockAudio() {
   } catch {}
 }
 
+let volume = 0.8; // 0..1, Lautstaerke
+export function setVolume(v) { volume = Math.max(0, Math.min(1, Number(v))); }
+
 function tone(freq, start, dur, { type = "sine", gain = 0.18, slide = 0 } = {}) {
+  gain = Math.max(0.0002, gain * volume * 1.4);
   const o = ac.createOscillator();
   const g = ac.createGain();
   o.type = type;
@@ -125,6 +129,19 @@ function tone(freq, start, dur, { type = "sine", gain = 0.18, slide = 0 } = {}) 
 }
 
 const SOUNDS = {
+  // Auswahl fuer neue Auftraege (je Prioritaet)
+  chime: () => { tone(659, 0, 0.25); tone(880, 0.12, 0.25); tone(1319, 0.24, 0.5, { gain: 0.14 }); },
+  pling: () => { tone(1568, 0, 0.18, { type: "triangle" }); tone(2093, 0.1, 0.4, { type: "triangle", gain: 0.12 }); },
+  glocke: () => { [0, 0.45].forEach((t) => { tone(880, t, 1.1, { gain: 0.16 }); tone(1760, t, 0.8, { gain: 0.06 }); tone(2637, t, 0.5, { gain: 0.03 }); }); },
+  arcade: () => { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, i * 0.06, 0.1, { type: "square", gain: 0.06 })); },
+  fanfare: () => { [[523, 0], [523, 0.12], [523, 0.24], [784, 0.36]].forEach(([f, t]) => tone(f, t, t === 0.36 ? 0.6 : 0.1, { type: "sawtooth", gain: 0.07 })); },
+  doppelpling: () => { for (let i = 0; i < 2; i++) { tone(1175, i * 0.3, 0.15, { type: "triangle" }); tone(1568, i * 0.3 + 0.12, 0.25, { type: "triangle", gain: 0.12 }); } },
+  sirene: () => { for (let i = 0; i < 3; i++) { tone(700, i * 0.7, 0.35, { type: "sawtooth", gain: 0.09, slide: 1.9 }); tone(1330, i * 0.7 + 0.35, 0.35, { type: "sawtooth", gain: 0.09, slide: 0.53 }); } },
+  hupe: () => { for (let i = 0; i < 3; i++) { tone(392, i * 0.32, 0.22, { type: "square", gain: 0.1 }); tone(494, i * 0.32, 0.22, { type: "square", gain: 0.07 }); } },
+  rotlicht: () => { for (let i = 0; i < 6; i++) tone(i % 2 ? 988 : 1319, i * 0.16, 0.14, { type: "square", gain: 0.08 }); },
+  laser: () => { for (let i = 0; i < 4; i++) tone(2400, i * 0.18, 0.16, { type: "sawtooth", gain: 0.06, slide: 0.2 }); },
+  rekord: () => { [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(f, i * 0.07, 0.3, { type: "triangle", gain: 0.12 })); tone(2637, 0.4, 0.8, { gain: 0.06 }); },
+  punkte: () => { tone(1319, 0, 0.08, { type: "square", gain: 0.05 }); tone(1976, 0.07, 0.18, { type: "square", gain: 0.05 }); },
   neu: () => { tone(659, 0, 0.25); tone(880, 0.12, 0.25); tone(1319, 0.24, 0.5, { gain: 0.14 }); },
   alarm: () => { for (let i = 0; i < 3; i++) { tone(880, i * 0.28, 0.14, { type: "square", gain: 0.08 }); tone(1175, i * 0.28 + 0.14, 0.14, { type: "square", gain: 0.08 }); } },
   geliefert: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.09, 0.35, { type: "triangle", gain: 0.16 })); tone(1568, 0.4, 0.7, { gain: 0.1 }); },
@@ -148,4 +165,19 @@ export function play(name, enabled = true) {
 
 export function vibrate(pattern) {
   try { navigator.vibrate?.(pattern); } catch {}
+}
+
+// Sound-Auswahl je Prioritaet
+export const SOUND_CHOICES = {
+  chime: "Klassik-Gong", pling: "Pling", glocke: "Hotelglocke", arcade: "Arcade", fanfare: "Fanfare",
+  doppelpling: "Doppel-Pling", sirene: "Sirene 🚨", hupe: "Hupe 📯", rotlicht: "Rotlicht-Alarm", laser: "Laser",
+};
+export const DEFAULT_SOUNDS = { normal: "chime", dringend: "doppelpling", sofort: "sirene" };
+
+/** Sound fuer einen neuen Auftrag (SOFORT! wiederholt den Alarm) */
+export function playOrderSound(priority, prefs) {
+  if (!prefs.on) return;
+  const name = prefs.sounds?.[priority] || DEFAULT_SOUNDS[priority] || "chime";
+  play(name, true);
+  if (priority === "sofort") { setTimeout(() => play(name, true), 2300); setTimeout(() => play(name, true), 4600); }
 }

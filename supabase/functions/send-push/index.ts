@@ -116,11 +116,20 @@ export function buildMessage(type, o, now = Date.now()) {
   const base = { type, orderId: o.id, tag: `order-${o.id}`, url: `./?order=${o.id}`, priority: o.priority };
   if (type === "new") {
     const left = (new Date(o.deadline).getTime() - now) / 1000;
-    const prefix = o.priority === "sofort" ? "🚨 SOFORT! " : o.priority === "dringend" ? "⚡ Dringend · " : "";
+    const sofort = o.priority === "sofort";
+    const prefix = sofort ? "🚨🚨 SOFORT!!! " : o.priority === "dringend" ? "⚡ Dringend · " : "";
     const parts = [`${what} von ${o.orderer} angefordert`];
     if (o.summary) parts.push(o.summary);
+    if (o.photo_required) parts.push("📸 Foto nötig");
     parts.push(`du hast ${mmss(left)} Min.`);
-    return { ...base, title: `${prefix}Neuer Auftrag ${no}`, body: parts.join(" – "), requireInteraction: o.priority !== "normal" };
+    if (o.recurring_id) parts.push("🔁 automatisch");
+    return {
+      ...base,
+      title: sofort ? `${prefix}${what.toUpperCase()} – JETZT! ${no}` : `${prefix}Neuer Auftrag ${no}`,
+      body: (sofort ? "‼️ " : "") + parts.join(" – "),
+      requireInteraction: o.priority !== "normal",
+      actions: [{ action: "accept", title: "✋ Annehmen" }],
+    };
   }
   if (type === "accepted") return { ...base, title: `✅ Angenommen · ${no}`, body: `Dein ${what} wurde angenommen. Der Lieferant legt los!` };
   if (type === "enroute") return { ...base, title: `🛵 Unterwegs · ${no}`, body: `Dein ${what} ist auf dem Weg zu dir.` };
@@ -136,6 +145,25 @@ export function buildMessage(type, o, now = Date.now()) {
   }
   if (type === "cancelled") return { ...base, title: `❌ Storniert · ${no}`, body: `${o.orderer} hat ${what} storniert. Pause! 😎` };
   throw new Error("Unbekannter Typ: " + type);
+}
+
+export function buildVoucherMessage(event, v) {
+  const base = { type: "voucher", voucherId: v.id, tag: `voucher-${v.id}`, url: "./?tab=belohnung&seg=gutscheine" };
+  if (event === "request") return { ...base, title: `🎟️ ${v.owner_name} möchte einlösen`, body: `${v.emoji} ${v.title} (${v.code}) – jetzt bestätigen oder ablehnen.`, requireInteraction: true };
+  if (event === "accepted") return { ...base, title: `✅ Gutschein eingelöst`, body: `${v.emoji} ${v.title} wurde von ${v.decided_by} bestätigt. Viel Spaß!` };
+  if (event === "declined") return { ...base, title: `↩️ Gutschein abgelehnt`, body: `${v.emoji} ${v.title}: ${v.decided_by} hat abgelehnt.${v.price_paid ? ` Deine ${v.price_paid} Punkte sind zurück.` : ""}` };
+  if (event === "gift") return { ...base, title: `🎁 Geschenk von ${v.given_by}!`, body: `Du hast einen Gutschein bekommen: ${v.emoji} ${v.title}` };
+  throw new Error("Unbekanntes Gutschein-Ereignis");
+}
+
+export function buildReportMessage(r) {
+  const w = r.data?.week || {};
+  const avg = w.avg_rating != null ? `Ø ${String(w.avg_rating).replace(".", ",")} ⭐ · ` : "";
+  return {
+    type: "report", reportId: r.id, tag: `report-${r.id}`, url: `./?tab=statistik&report=${r.id}`,
+    title: "📊 Dein Lucky-Industries-Wochenbericht ist da",
+    body: `${w.delivered || 0} Lieferungen · ${avg}${w.on_time || 0} pünktlich · 💰 ${euro(w.tips_cents || 0)} Trinkgeld`,
+  };
 }
 
 export function euro(cents) {
@@ -208,7 +236,7 @@ async function sendOne(sub, msg, vapid, opts) {
 export async function handler(req) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
-    const { type, orderId, endpoint, tipId } = await req.json();
+    const { type, orderId, endpoint, tipId, reportId, voucherId, event } = await req.json();
     const vapid = {
       publicKey: env("VAPID_PUBLIC_KEY"),
       privateKey: env("VAPID_PRIVATE_KEY"),
@@ -222,6 +250,22 @@ export async function handler(req) {
       subs = await rest(`push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}&select=*`);
       msg = { type: "test", title: "🍀 Test erfolgreich", body: "Benachrichtigungen funktionieren auf diesem Gerät. Lucky Industries liefert!", tag: "test", url: "./" };
       opts = { ttl: 120, urgency: "high" };
+    } else if (type === "report") {
+      const claimed = await rest("rpc/claim_report", { method: "POST", body: JSON.stringify({ p_id: Number(reportId) }) });
+      if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
+      msg = buildReportMessage(claimed[0]);
+      subs = await rest("rpc/report_targets", { method: "POST", body: "{}" });
+      opts = { ttl: 24 * 3600, urgency: "normal" };
+    } else if (type === "voucher") {
+      if (!["request", "accepted", "declined", "gift"].includes(event)) return json({ error: "ungültige Anfrage" }, 400);
+      const [v] = await rest(`vouchers?id=eq.${Number(voucherId)}&select=*`);
+      const ok = v && ({ request: v.status === "angefragt", accepted: v.status === "eingeloest", declined: v.status === "abgelehnt", gift: v.source === "geschenk" })[event];
+      if (!ok) return json({ skipped: "Status passt nicht" });
+      const claimed = await rest("rpc/claim_voucher", { method: "POST", body: JSON.stringify({ p_id: v.id, p_kind: event }) });
+      if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
+      msg = buildVoucherMessage(event, claimed[0]);
+      subs = event === "request" ? await targets("auftraggeber", null) : await targets("lieferant", v.profile_id ? [v.profile_id] : null);
+      opts = { ttl: 24 * 3600, urgency: event === "request" ? "high" : "normal" };
     } else if (type === "tip") {
       const claimed = await rest("rpc/claim_tip", { method: "POST", body: JSON.stringify({ p_tip_id: Number(tipId ?? orderId) }) });
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
@@ -250,7 +294,7 @@ export async function handler(req) {
         profiles = [o.courier_profile_id];
       }
       subs = await targets(role, profiles);
-      opts = { ttl: type === "new" ? 6 * 3600 : 24 * 3600, urgency: type === "new" ? "high" : "normal" };
+      opts = { ttl: type === "new" ? 6 * 3600 : 24 * 3600, urgency: type === "new" ? "high" : "normal", topic: type === "new" && o.priority === "sofort" ? "sofort" : undefined };
     }
     const results = await Promise.all((subs || []).map((s) => sendOne(s, msg, vapid, opts)));
     return json({ sent: results.filter((r) => r.ok).length, total: results.length, results });

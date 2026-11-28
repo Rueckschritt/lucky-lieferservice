@@ -15,7 +15,7 @@ export function buildMessage(type, o, now = Date.now()) {
   const what = `${o.icon} ${o.title}`;
   if (type === "new") {
     const left = (new Date(o.deadline).getTime() - now) / 1000;
-    const prefix = o.priority === "sofort" ? "🚨 SOFORT! " : o.priority === "dringend" ? "⚡ Dringend · " : "";
+    const prefix = o.priority === "sofort" ? "🚨🚨 SOFORT!!! " : o.priority === "dringend" ? "⚡ Dringend · " : "";
     const parts = [`${what} von ${o.orderer} angefordert`];
     if (o.summary) parts.push(o.summary);
     parts.push(`du hast ${mmss(left)} Min.`);

@@ -1,8 +1,8 @@
 // Lucky Industries Lieferservice – Service Worker (Offline-Cache + Web Push)
-const CACHE = "lucky-v2.0.0";
+const CACHE = "lucky-v3.0.0";
 const ASSETS = [
   "./", "./index.html", "./styles.css", "./config.js", "./manifest.webmanifest",
-  "./js/app.js", "./js/data.js", "./js/catalog.js", "./js/effects.js", "./js/push.js", "./js/stats.js", "./js/messages.js", "./js/tips.js",
+  "./js/app.js", "./js/data.js", "./js/catalog.js", "./js/effects.js", "./js/push.js", "./js/stats.js", "./js/messages.js", "./js/tips.js", "./js/v3.js", "./js/logic.js", "./js/themes.js",
   "./icons/logo.svg", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/badge-72.png", "./icons/apple-touch-icon.png",
 ];
 
@@ -57,7 +57,8 @@ self.addEventListener("push", (e) => {
     tag: p.tag || "lucky",
     renotify: true,
     requireInteraction: !!p.requireInteraction,
-    vibrate: p.priority === "sofort" ? [200, 80, 200, 80, 400] : [120, 60, 120],
+    vibrate: p.priority === "sofort" ? [500, 120, 500, 120, 500, 120, 900] : [120, 60, 120],
+    actions: Array.isArray(p.actions) ? p.actions.slice(0, 2) : [],
     timestamp: Date.now(),
     data: { url: p.url || "./", orderId: p.orderId, type: p.type },
   };
@@ -74,13 +75,14 @@ self.addEventListener("push", (e) => {
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const target = new URL(e.notification.data?.url || "./", self.registration.scope).href;
+  const accept = e.action === "accept" && e.notification.data?.orderId;
+  const target = new URL(accept ? `./?accept=${e.notification.data.orderId}` : e.notification.data?.url || "./", self.registration.scope).href;
   e.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for (const c of clients) {
       if (c.url.startsWith(self.registration.scope)) {
         await c.focus();
-        c.postMessage({ type: "open-order", orderId: e.notification.data?.orderId });
+        c.postMessage(accept ? { type: "accept", orderId: e.notification.data.orderId } : { type: "open-order", orderId: e.notification.data?.orderId, url: e.notification.data?.url });
         return;
       }
     }

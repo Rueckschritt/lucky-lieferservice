@@ -100,6 +100,10 @@ class DemoBackend {
   onTips() {}
   onProfiles() {}
   async notifyTip() { return { demo: true }; }
+  async list() { return []; }
+  onTable() {}
+  async photo() { throw new Error("Fotos gibt es nur mit Server."); }
+  async notifyRaw() { return { demo: true }; }
 }
 
 // ------------------------------------------------------------------ Supabase
@@ -132,6 +136,35 @@ class SupabaseBackend {
   }
   onTips(cb) { this.tipListeners.add(cb); }
   onProfiles(cb) { this.profileListeners.add(cb); }
+  /** Beliebige (lesbare) Tabelle laden */
+  async list(table, orderCol = "id", asc = false, limit = 1000) {
+    return this._check(await this.sb.from(table).select("*").order(orderCol, { ascending: asc }).limit(limit));
+  }
+  onTable(cb) { (this.tableListeners ||= new Set()).add(cb); }
+  /** Edge Function family-photo (signierte Upload-/Ansichts-Links) */
+  async photo(body) {
+    const { data, error } = await this.sb.functions.invoke("family-photo", { body: { ...body, token: this.token } });
+    if (error) {
+      let msg = error.message;
+      try { msg = (await error.context.json()).error || msg; } catch {}
+      throw new Error(msg);
+    }
+    return data;
+  }
+  async uploadPhoto(path, signedToken, blob) {
+    const { error } = await this.sb.storage.from("delivery-photos").uploadToSignedUrl(path, signedToken, blob, { contentType: "image/jpeg" });
+    if (error) throw new Error(error.message || "Upload fehlgeschlagen");
+  }
+  async notifyRaw(body) {
+    try {
+      const { data, error } = await this.sb.functions.invoke("send-push", { body });
+      if (error) throw error;
+      return data;
+    } catch (e) {
+      console.warn("Push-Versand fehlgeschlagen", e);
+      return { error: String(e?.message || e) };
+    }
+  }
   async notifyTip(tip) {
     try {
       const { data, error } = await this.sb.functions.invoke("send-push", { body: { type: "tip", tipId: tip.id } });
@@ -166,6 +199,11 @@ class SupabaseBackend {
       .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, (p) => {
         this.profileListeners.forEach((cb) => cb(p.new));
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "points_ledger" }, (p) => this.tableListeners?.forEach((cb) => cb("points_ledger", p)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "rewards" }, (p) => this.tableListeners?.forEach((cb) => cb("rewards", p)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "vouchers" }, (p) => this.tableListeners?.forEach((cb) => cb("vouchers", p)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "recurring_orders" }, (p) => this.tableListeners?.forEach((cb) => cb("recurring_orders", p)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "weekly_reports" }, (p) => this.tableListeners?.forEach((cb) => cb("weekly_reports", p)))
       .on("postgres_changes", { event: "*", schema: "public", table: "app_settings" }, (p) => {
         if (p.new?.key === "family") this.settingsListeners.forEach((cb) => cb({ ...DEFAULT_SETTINGS, ...p.new.value }));
       })

@@ -41,10 +41,10 @@ def call(method, path, token, body=None, content_type="application/json", raw=No
         raise RuntimeError(f"{method} {path} -> {e.code}: {e.read().decode()[:400]}")
 
 
-def deploy_function(ref, token):
-    code = open(os.path.join(ROOT, "supabase", "functions", "send-push", "index.ts"), "rb").read()
+def deploy_function(ref, token, slug="send-push"):
+    code = open(os.path.join(ROOT, "supabase", "functions", slug, "index.ts"), "rb").read()
     boundary = uuid.uuid4().hex
-    meta = json.dumps({"entrypoint_path": "index.ts", "name": "send-push", "verify_jwt": False}).encode()
+    meta = json.dumps({"entrypoint_path": "index.ts", "name": slug, "verify_jwt": False}).encode()
     body = (
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n".encode()
         + meta
@@ -52,7 +52,7 @@ def deploy_function(ref, token):
         + code
         + f"\r\n--{boundary}--\r\n".encode()
     )
-    return call("POST", f"/projects/{ref}/functions/deploy?slug=send-push", token,
+    return call("POST", f"/projects/{ref}/functions/deploy?slug={slug}", token,
                 content_type=f"multipart/form-data; boundary={boundary}", raw=body)
 
 
@@ -82,8 +82,12 @@ def main():
     token = os.environ.get("SUPABASE_ACCESS_TOKEN") or getpass.getpass("Access Token (sbp_…, wird nicht angezeigt): ").strip()
 
     print("1/4 Datenbank-Schema …")
-    for f in ("schema.sql", "migration_002_profile_tips.sql"):
+    for f in ("schema.sql", "migration_002_profile_tips.sql", "migration_003_v3.sql"):
         sql = open(os.path.join(ROOT, "supabase", f), encoding="utf-8").read()
+        if "{{" in sql:  # Platzhalter fuer Server-Aufrufe (pg_net)
+            keys_list = call("GET", f"/projects/{ref}/api-keys?reveal=false", token) or []
+            pub_key = next((k["api_key"] for k in keys_list if k.get("type") == "publishable" and k.get("api_key")), None)                 or next((k["api_key"] for k in keys_list if k.get("name") == "anon"), "")
+            sql = sql.replace("{{SUPABASE_URL}}", f"https://{ref}.supabase.co").replace("{{SUPABASE_KEY}}", pub_key)
         call("POST", f"/projects/{ref}/database/query", token, {"query": sql})
     print("    ✓ Tabellen, Regeln und Echtzeit eingerichtet")
 
@@ -103,6 +107,7 @@ def main():
 
     print("3/4 Edge Function send-push …")
     deploy_function(ref, token)
+    deploy_function(ref, token, "family-photo")
     print("    ✓ Funktion hochgeladen")
 
     print("4/4 config.js …")

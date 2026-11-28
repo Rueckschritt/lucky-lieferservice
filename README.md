@@ -8,6 +8,14 @@ liefert ab und wird bewertet.
 - **Push:** echter Web Push (RFC 8291 + VAPID), ohne externe Bibliotheken
 - Ohne Server-Konfiguration läuft die App im **Demo-Modus** (nur lokal)
 
+## Neu in Version 3
+- Schnellbestellung mit automatischen Favoriten (große Kacheln, „⚙️ Anpassen“, 5 Sek. Rückgängig)
+- Wiederkehrende Aufträge (pg_cron, jede Minute; Zeitzone Europe/Berlin)
+- Foto beim Abliefern (privater Storage-Bucket, nur über signierte Links der Edge Function `family-photo`)
+- Speed-Rekorde, kompakte Lieferverfolgung, Saison-Themes, Sounds je Priorität
+- Wochenbericht (Sonntag 18 Uhr, pg_cron + pg_net), Punkte, Shop & Gutscheine
+- Datenbank: `supabase/migration_003_v3.sql`
+
 ## Neu in Version 2
 - **Profile & verknüpfte Geräte:** Jede Person hat ein Profil (z. B. „Oskar“, „Mama“). Weitere Geräte verbindet man
   unter Mehr → „Gerät verknüpfen“ (6-stelliger Code + QR, 10 Min. gültig). Push geht an alle Geräte des Profils.
