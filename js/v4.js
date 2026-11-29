@@ -839,7 +839,6 @@ export function settingsCardHTML() {
   const dk = defaultTimerKind();
   return `<div class="card set-card">
     <h3 class="card-title">⏱️ Zeiten &amp; Chat</h3>
-    <label class="set-row"><div><b>💬 Chat-Benachrichtigungen</b><small>Push bei neuen Nachrichten auf diesem Gerät</small></div><input type="checkbox" class="switch" id="chat-push" checked disabled></label>
     <div class="set-row col"><div><b>⏰ Erinnerungen vor Fristen</b><small>Gilt für die ganze Familie</small></div>
       <div class="seg-chips">${REM_OPTIONS.map(([m, l]) => `<button class="chip chip-sm ${rem.includes(m) ? "on" : ""}" data-action="rem-toggle" data-value="${m}">${l} vorher</button>`).join("")}</div></div>
     <div class="set-row col"><div><b>Standard-Zeitart beim Erstellen</b><small>Auf diesem Gerät</small></div>

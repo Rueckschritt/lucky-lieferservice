@@ -254,6 +254,33 @@ async function rest(path, init = {}) {
   return text ? JSON.parse(text) : null;
 }
 
+// ---------------------------------------------------------------- Benachrichtigungs-Regeln
+// "Nur das Wichtigste" (Standard): Eltern nur bei Lieferung, Lieferant bei neuem Auftrag,
+// letzter Frist-Erinnerung, selbst gestellter Erinnerung, Trinkgeld und Gutschein.
+export const DEFAULT_EVENTS = {
+  auftraggeber: { delivered: true },
+  lieferant: { new: true, reminder: true, snooze: true, tip: true, voucher_gift: true },
+};
+export function wants(prefs, role, ev) {
+  const p = prefs || {};
+  if (p.events && typeof p.events[ev] === "boolean") return p.events[ev];
+  if (p.mode === "alles") return true;
+  return !!DEFAULT_EVENTS[role]?.[ev];
+}
+async function filterByPrefs(subs, ev) {
+  if (!subs?.length || !ev) return subs || [];
+  const ids = [...new Set(subs.map((x) => x.device_id).filter(Boolean))];
+  const rows = ids.length ? await rest("rpc/device_prefs", { method: "POST", body: JSON.stringify({ p_ids: ids }) }) : [];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const seen = new Set();
+  return subs.filter((x) => {
+    if (seen.has(x.endpoint)) return false; // nie doppelt an dasselbe Geraet
+    seen.add(x.endpoint);
+    const d = byId.get(x.device_id);
+    return wants(d?.notify_prefs, x.role, ev);
+  });
+}
+
 function targets(role, profiles) {
   return rest("rpc/push_targets", { method: "POST", body: JSON.stringify({ p_role: role, p_profiles: profiles }) });
 }
@@ -284,7 +311,7 @@ export async function handler(req) {
     };
     if (!vapid.publicKey || !vapid.privateKey) return json({ error: "VAPID-Schlüssel fehlen" }, 500);
 
-    let subs, msg, opts;
+    let subs, msg, opts, ev = null;
     if (type === "test") {
       if (!endpoint) return json({ error: "endpoint fehlt" }, 400);
       subs = await rest(`push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}&select=*`);
@@ -298,6 +325,14 @@ export async function handler(req) {
       const claimed = await rest("rpc/claim_order_kind", { method: "POST", body: JSON.stringify({ p_order_id: o.id, p_kind: "sent:" + kind }) });
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
       msg = buildReminderMessage(kind, o);
+      if (kind === "overdue") ev = "overdue";
+      else if (kind.startsWith("snz")) ev = "snooze";
+      else {
+        // nur die letzte (kuerzeste) Erinnerung gilt als "wichtig"
+        const [fam] = await rest("app_settings?key=eq.family&select=value");
+        const rems = (fam?.value?.reminders || [1440, 60]).map(Number);
+        ev = Number(kind.slice(3)) === Math.min(...rems) ? "reminder" : "reminder_extra";
+      }
       subs = await targets("lieferant", o.courier_profile_id ? [o.courier_profile_id] : null);
       if (kind === "overdue") {
         const p = await rest(`profiles?role=eq.auftraggeber&name=ilike.${encodeURIComponent(o.orderer.replace(/[%_*]/g, ""))}&select=id`);
@@ -310,12 +345,14 @@ export async function handler(req) {
       const m = claimed[0];
       const [o] = m.order_id ? await rest(`orders?id=eq.${m.order_id}&select=id,icon,title`) : [null];
       msg = buildChatMessage(m, o);
+      ev = "chat";
       subs = await rest("rpc/chat_targets", { method: "POST", body: JSON.stringify({ p_exclude: m.profile_id }) });
       opts = { ttl: 12 * 3600, urgency: "normal" };
     } else if (type === "report") {
       const claimed = await rest("rpc/claim_report", { method: "POST", body: JSON.stringify({ p_id: Number(reportId) }) });
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
       msg = buildReportMessage(claimed[0]);
+      ev = "report";
       subs = await rest("rpc/report_targets", { method: "POST", body: "{}" });
       opts = { ttl: 24 * 3600, urgency: "normal" };
     } else if (type === "voucher") {
@@ -326,6 +363,7 @@ export async function handler(req) {
       const claimed = await rest("rpc/claim_voucher", { method: "POST", body: JSON.stringify({ p_id: v.id, p_kind: event }) });
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
       msg = buildVoucherMessage(event, claimed[0]);
+      ev = event === "request" ? "voucher_request" : event === "gift" || event === "gift_parent" ? "voucher_gift" : "voucher_decision";
       subs = event === "request" ? await targets("auftraggeber", null)
         : event === "gift_parent" ? await targets("auftraggeber", v.to_profile_id ? [v.to_profile_id] : null)
         : await targets("lieferant", v.profile_id ? [v.profile_id] : null);
@@ -335,6 +373,7 @@ export async function handler(req) {
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
       const tip = claimed[0];
       msg = buildTipMessage(tip);
+      ev = "tip";
       subs = await targets("lieferant", tip.to_profile_id ? [tip.to_profile_id] : null);
       opts = { ttl: 24 * 3600, urgency: "normal" };
     } else {
@@ -349,6 +388,7 @@ export async function handler(req) {
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
       const o = claimed[0];
       msg = buildMessage(type, o);
+      ev = type;
       let profiles = null;
       if (role === "auftraggeber") {
         // nur an die Geraete der Person, die bestellt hat (falls es ein passendes Profil gibt)
@@ -360,6 +400,9 @@ export async function handler(req) {
       subs = await targets(role, profiles);
       opts = { ttl: type === "new" ? 6 * 3600 : 24 * 3600, urgency: type === "new" ? "high" : "normal", topic: type === "new" && o.priority === "sofort" ? "sofort" : undefined };
     }
+    subs = await filterByPrefs(subs, ev);
+    // Gruppe fuer das Zusammenfassen auf dem Geraet ("3 neue Auftraege")
+    if (ev && ["new", "delivered", "chat", "tip", "reminder", "reminder_extra"].includes(ev)) msg.group = ev.startsWith("reminder") ? "reminder" : ev;
     const results = await Promise.all((subs || []).map((s) => sendOne(s, msg, vapid, opts)));
     return json({ sent: results.filter((r) => r.ok).length, total: results.length, results });
   } catch (e) {

@@ -122,6 +122,7 @@ export const CATEGORIES = [
     id: "sonstiges", title: "Sonstiges", emoji: "✨", hint: "Eigener Wunsch",
     fields: [
       { key: "titel", type: "text", label: "Was soll geliefert werden?", placeholder: "z. B. Ladekabel holen", def: "", required: true },
+      { key: "__primary", type: "choice", label: "Wichtigste Einstellung beim nächsten Bestellen", options: ["Zeitlimit", "Priorität", "Notiz"], def: "Zeitlimit" },
     ],
   },
 ];
@@ -197,7 +198,7 @@ export function detailChips(catId, d) {
   const out = [];
   for (const f of cat.fields) {
     const v = d?.[f.key];
-    if (v === undefined || v === "" || v === null) continue;
+    if (v === undefined || v === "" || v === null || f.key.startsWith("__")) continue;
     if (f.type === "slider") out.push(`${f.label}: ${"●".repeat(v)}${"○".repeat(f.max - v)} ${f.labels[v - 1]}`);
     else if (f.type === "toggle") { if (v) out.push(f.label); }
     else if (f.type === "multi") { if (v.length) out.push(v.join(" + ")); }

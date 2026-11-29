@@ -55,7 +55,7 @@ export function refreshTheme() {
 // ================================================================== Schnellbestellung
 let pending = null;
 
-function ordererName() {
+export function ordererName() {
   const s = C.state;
   if (!s.quickWho || !s.settings.names.includes(s.quickWho)) s.quickWho = C.myProfile()?.role === "auftraggeber" ? C.myProfile().name : s.settings.names[0];
   return s.quickWho || "Mama";
@@ -100,19 +100,18 @@ export function updateQuick() {
   // die meistbestellte Kachel ist gross – aber nur, wenn sie wirklich vorne liegt (kein Gleichstand)
   const topKey = unpinned[0]?.fav && unpinned[0].count > (unpinned[1]?.count || 0) && unpinned[0].count >= 2 ? unpinned[0].key : null;
   const html = tiles.map((t, i) => `<div class="qtile ${t.key === topKey ? "top" : ""} ${t.pinned ? "pinned" : ""}" style="animation-delay:${i * 45}ms">
-      <button class="qt-main" data-action="quick-order" data-key="${C.esc(t.key)}" aria-label="${C.esc(t.title)} bestellen">
+      <button class="qt-main" data-action="sheet-open" data-key="${C.esc(t.key)}" aria-label="${C.esc(t.title)} bestellen">
         ${t.fav ? `<span class="qt-fav">${t.key === topKey ? "👑" : "⭐"} ${t.count}×</span>` : ""}
         <span class="qt-icon cat-${t.category}">${ICONS[t.category] || ICONS.sonstiges}</span>
         <b>${C.esc(t.title)}</b>
       </button>
       <button class="qt-pin ${t.pinned ? "on" : ""}" data-action="quick-pin" data-key="${C.esc(t.key)}" aria-label="${t.pinned ? "Lösen" : "Oben anheften"}" aria-pressed="${!!t.pinned}">📌</button>
-      <button class="qt-adjust" data-action="quick-adjust" data-key="${C.esc(t.key)}" aria-label="${C.esc(t.title)} anpassen">⚙️ Anpassen</button>
     </div>`).join("");
   if (grid.dataset.html !== html) { grid.innerHTML = html; grid.dataset.html = html; }
   updateRecurringList();
 }
 
-function tileByKey(key) { return quickTiles().find((t) => t.key === key); }
+export function tileByKey(key) { return quickTiles().find((t) => t.key === key); }
 
 function orderFromTile(t) {
   return {
@@ -127,12 +126,16 @@ function orderFromTile(t) {
 function quickOrder(el) {
   const t = tileByKey(el.dataset.key);
   if (!t) return;
-  flushPending();
-  const order = orderFromTile(t);
   el.closest(".qtile")?.classList.remove("ordered"); void el.offsetWidth; el.closest(".qtile")?.classList.add("ordered");
   sparkle(el, 10);
   play("klick", C.state.sound);
   vibrate(25);
+  queueOrder(orderFromTile(t));
+}
+
+/** Bestellung mit 5 Sekunden "Rueckgaengig" abschicken */
+export function queueOrder(order) {
+  flushPending();
   const toastEl = C.toast(`${order.icon} ${order.title} bestellt`, "Wird in 5 Sekunden gesendet …", {
     icon: "🛎️", timeout: 5000, action: { label: "Rückgängig", fn: () => undo() },
   });

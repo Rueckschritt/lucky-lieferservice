@@ -1,8 +1,8 @@
 // Lucky Industries Lieferservice – Service Worker (Offline-Cache + Web Push)
-const CACHE = "lucky-v4.2.0";
+const CACHE = "lucky-v4.3.0";
 const ASSETS = [
   "./", "./index.html", "./styles.css", "./config.js", "./manifest.webmanifest",
-  "./js/app.js", "./js/data.js", "./js/catalog.js", "./js/effects.js", "./js/push.js", "./js/stats.js", "./js/messages.js", "./js/tips.js", "./js/v3.js", "./js/logic.js", "./js/themes.js", "./js/v4.js", "./js/v5.js",
+  "./js/app.js", "./js/data.js", "./js/catalog.js", "./js/effects.js", "./js/push.js", "./js/stats.js", "./js/messages.js", "./js/tips.js", "./js/v3.js", "./js/logic.js", "./js/themes.js", "./js/v4.js", "./js/v5.js", "./js/v6.js",
   "./icons/logo.svg", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/badge-72.png", "./icons/apple-touch-icon.png",
 ];
 
@@ -63,7 +63,24 @@ self.addEventListener("push", (e) => {
     data: { url: p.url || "./", orderId: p.orderId, type: p.type },
   };
   e.waitUntil((async () => {
-    await self.registration.showNotification(title, opts);
+    // Mehrere gleichartige Ereignisse zu EINER Nachricht zusammenfassen ("3 neue Auftraege")
+    let showTitle = title;
+    if (p.group && p.priority !== "sofort") {
+      const tag = "grp-" + p.group;
+      const old = (await self.registration.getNotifications({ tag }))[0];
+      const items = [...(old?.data?.items || []), { title, body: p.body || "", url: p.url, orderId: p.orderId }].slice(-20);
+      opts.tag = tag;
+      opts.data = { ...opts.data, items };
+      if (items.length > 1) {
+        const n = items.length;
+        showTitle = { new: `🛎️ ${n} neue Aufträge`, delivered: `✅ ${n} Lieferungen sind da – jetzt bewerten`, chat: `💬 ${n} neue Nachrichten`, tip: `💰 ${n}× Trinkgeld bekommen`, reminder: `⏰ ${n} Erinnerungen` }[p.group] || `${n} Neuigkeiten`;
+        opts.body = items.slice(-5).map((i) => "• " + (i.body.split(" – ")[0] || i.title)).join("\n");
+        opts.data.url = p.group === "chat" ? "./?tab=chat" : "./";
+        opts.data.orderId = null;
+        opts.actions = [];
+      }
+    }
+    await self.registration.showNotification(showTitle, opts);
     const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     clients.forEach((c) => c.postMessage({ type: "push", payload: p }));
     if (p.type === "new" && self.navigator.setAppBadge) {

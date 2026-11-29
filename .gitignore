@@ -2,3 +2,4 @@ tools/.vapid-keys.json
 .claude/
 __pycache__/
 .env
+backups/

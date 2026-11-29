@@ -9,8 +9,9 @@ import { euro, parseEuro, tipStatus, openCents, computeTipStats } from "./tips.j
 import * as V3 from "./v3.js";
 import * as V4 from "./v4.js";
 import * as V5 from "./v5.js";
+import * as V6 from "./v6.js";
 
-const VERSION = "4.2.0";
+const VERSION = "4.3.0";
 const backend = createBackend();
 window.__lucky = { backend }; // fuer Tests in der Konsole
 
@@ -267,7 +268,7 @@ function mountView() {
   tick();
   V3.fillPhotos();
   V4.fillSigned();
-  if (state.tab === "einstellungen") { V3.loadReportPush(); V4.loadChatPush(); }
+  if (state.tab === "einstellungen") V6.loadPrefs();
 }
 function updateView() {
   updateBadges();
@@ -1381,9 +1382,9 @@ function mountSettings(view) {
         ${platform.needsInstallForPush ? `<button class="btn btn-gold btn-sm" data-action="install-guide">Anleitung</button>` : `<button class="btn btn-gold btn-sm" data-action="enable-push">${pcls === "ok" ? "Neu anmelden" : "Aktivieren"}</button>`}</div>
       <div class="set-row"><div><b>Test</b><small>Schickt eine Probe-Nachricht an dieses Gerät</small></div><button class="btn btn-ghost btn-sm" data-action="test-push">Test senden</button></div>
       ${pcls === "ok" && backend.mode !== "demo" ? `<div class="set-row"><div><b>Abmelden</b><small>Keine Push-Nachrichten mehr auf diesem Gerät</small></div><button class="btn btn-ghost btn-sm" data-action="disable-push">Abmelden</button></div>` : ""}
-      ${V3.reportPushRowHTML()}
       <div class="devices" id="devices"></div>
     </div>
+    ${V6.notifyCardHTML()}
     ${V4.settingsCardHTML()}
     ${V3.soundCardHTML()}
     ${V3.themeCardHTML()}
@@ -1413,7 +1414,7 @@ function mountSettings(view) {
 function updateSettings(view) {
   if (view.contains(document.activeElement) && document.activeElement.matches("input,textarea,select")) return;
   mountSettings(view);
-  V3.loadReportPush();
+  V6.loadPrefs();
 }
 
 async function loadDevices() {
@@ -1909,7 +1910,7 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (!el || el.disabled) return;
   if (el.dataset.seg) state.rewardSeg = el.dataset.seg;
-  const fn = CLICK[el.dataset.action] || V3.CLICK[el.dataset.action] || V4.CLICK[el.dataset.action] || V5.CLICK[el.dataset.action];
+  const fn = CLICK[el.dataset.action] || V3.CLICK[el.dataset.action] || V4.CLICK[el.dataset.action] || V5.CLICK[el.dataset.action] || V6.CLICK[el.dataset.action];
   if (fn) { e.preventDefault(); fn(el, e); }
 });
 document.addEventListener("keydown", (e) => {
@@ -1919,7 +1920,7 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("input", (e) => {
   const t = e.target;
-  if (V3.onInput(t) || V4.onFormInput(t)) return;
+  if (V6.onInput(t) || V3.onInput(t) || V4.onFormInput(t)) return;
   if (t.dataset.field && state.form && t.closest("#order-form")) {
     const f = CAT[state.form.cat].fields.find((x) => x.key === t.dataset.field);
     if (!f) return;
@@ -1940,7 +1941,7 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   const t = e.target;
-  if (V3.onFormChange(t) || V3.onChange(t) || V4.onChange(t)) return;
+  if (V6.onChange(t) || V6.onInput(t) || V3.onFormChange(t) || V3.onChange(t) || V4.onChange(t)) return;
   if (t.id === "sound-toggle") { state.sound = t.checked; LS.set("sound", t.checked ? "on" : "off"); if (t.checked) play("status", true); }
   if (t.id === "device-name") {
     state.device = t.value.trim() || guessDevice();
@@ -2050,6 +2051,7 @@ V3.initV3({
   mountOrderForm, newForm, changeStatus, ordersArr, myProfile, serverMode, orderNo, fmtTime, fmtDate, rel, mmss,
   mountTips, updateTips,
 });
+V6.initV6({ state, backend, $, $$, esc, toast, serverMode, ordersArr, V4, tileByKey: (k) => V3.tileByKey(k), ordererName: () => V3.ordererName(), openOrderModal: (p) => V3.openOrderModal(p), queueOrder: (o) => V3.queueOrder(o) });
 V5.initV5({ state, backend, $, $$, esc, toast, openModal, closeModal, updateView, myProfile, serverMode });
 V4.initV4({
   state, backend, $, $$, esc, toast, openModal, closeModal, confirmDialog, setTab, updateView, mountView, updateBadges,
