@@ -763,7 +763,10 @@ let typingCh = null, lastTyping = 0;
 const typingShown = new Map();
 function typingChannel() {
   if (typingCh || !C.backend.sb) return typingCh;
-  typingCh = C.backend.sb.channel("lucky-typing", { config: { broadcast: { self: false } } })
+  // pro Familie ein eigener Kanal
+  const fam = C.state.session?.family?.id;
+  if (!fam) return null;
+  typingCh = C.backend.sb.channel("lucky-typing-" + fam, { config: { broadcast: { self: false } } })
     .on("broadcast", { event: "typing" }, ({ payload }) => {
       if (!payload || payload.who === C.myProfile()?.name) return;
       typingShown.set(payload.thread, { who: payload.who, until: Date.now() + 3500 });

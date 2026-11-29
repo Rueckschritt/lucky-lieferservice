@@ -126,6 +126,12 @@ class SupabaseBackend {
       e.code = error.code;
       throw e;
     }
+    // "weiche" Fehler (z. B. falscher Code) kommen als { error } zurueck, damit der Versuch gezaehlt wird
+    if (data && typeof data === "object" && !Array.isArray(data) && typeof data.error === "string" && Object.keys(data).length === 1) {
+      const e = new Error(data.error);
+      e.code = "soft";
+      throw e;
+    }
     return data;
   }
   async listTips() {
@@ -182,8 +188,30 @@ class SupabaseBackend {
   async init() {
     const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
     const c = cfg();
-    this.sb = createClient(c.supabaseUrl, c.supabaseKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    // Unsichtbare Anmeldung: jedes Geraet bekommt ein anonymes Konto (bleibt gespeichert, erneuert sich selbst).
+    // Damit trennt die Datenbank die Familien sicher (RLS). Kein Passwort, keine E-Mail.
+    this.sb = createClient(c.supabaseUrl, c.supabaseKey, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: "lucky.auth" },
+    });
+    await this.ensureAuth();
     this._subscribe();
+  }
+  async ensureAuth() {
+    try {
+      const { data } = await this.sb.auth.getSession();
+      let session = data?.session;
+      if (!session) {
+        const r = await this.sb.auth.signInAnonymously();
+        if (r.error) throw r.error;
+        session = r.data.session;
+      }
+      if (session?.access_token) this.sb.realtime.setAuth(session.access_token);
+      this.authed = !!session;
+    } catch (e) {
+      console.warn("Anmeldung im Hintergrund fehlgeschlagen", e);
+      this.authed = false;
+    }
+    return this.authed;
   }
   _subscribe() {
     if (this.channel) this.sb.removeChannel(this.channel);
@@ -236,7 +264,8 @@ class SupabaseBackend {
   onChange(cb) { this.listeners.add(cb); }
   async getSettings() {
     const data = this._check(await this.sb.from("app_settings").select("value").eq("key", "family").maybeSingle());
-    return { ...DEFAULT_SETTINGS, ...(data?.value || {}) };
+    // ohne Familie (noch nicht angemeldet) keine fremden Standard-Namen anzeigen
+    return { ...DEFAULT_SETTINGS, names: [], ...(data?.value || {}) };
   }
   async saveSettings(s) {
     this._check(await this.sb.from("app_settings").update({ value: s, updated_at: new Date().toISOString() }).eq("key", "family"));

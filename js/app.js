@@ -4,14 +4,15 @@ import { CATEGORIES, CAT, ICONS, UI, defaults, titleFor, summarize, detailChips,
 import { confetti, sparkle, play, unlockAudio, vibrate, coins } from "./effects.js";
 import { platform, registerSW, enablePush, refreshPush, disablePush, permission, currentSubscription, localNotify } from "./push.js";
 import { computeStats, onTime, duration } from "./stats.js";
-import { buildMessage, orderNo, mmss, TARGET } from "./messages.js";
+import { buildMessage, orderNo, mmss, TARGET, setOrderLookup } from "./messages.js";
 import { euro, parseEuro, tipStatus, openCents, computeTipStats } from "./tips.js";
 import * as V3 from "./v3.js";
 import * as V4 from "./v4.js";
 import * as V5 from "./v5.js";
 import * as V6 from "./v6.js";
+import * as V7 from "./v7.js";
 
-const VERSION = "4.3.0";
+const VERSION = "5.0.0";
 const backend = createBackend();
 window.__lucky = { backend }; // fuer Tests in der Konsole
 
@@ -1104,17 +1105,12 @@ function showAccountSetup({ step = "welcome", code = "" } = {}) {
   const go = (st, extra = {}) => {
     box.classList.remove("acct-swap"); void box.offsetWidth; box.classList.add("acct-swap");
     if (st === "welcome") {
-      box.innerHTML = `<div class="onboard">
-        <div class="ob-logo"><img src="icons/logo.svg" alt="Lucky Industries Logo"><span class="ob-glow"></span></div>
-        <p class="eyebrow">Willkommen bei</p>
-        <h1 class="brand-title">LUCKY INDUSTRIES</h1>
-        <p class="ob-sub">${legacy ? "Neu: Profile & verknüpfte Geräte. Richte dieses Gerät einmal ein 🔗" : "Premium-Lieferservice · seit heute 🍀"}</p>
-        <div class="acct-choices">
-          <button class="role-card" data-go="create"><span class="rc-emoji">✨</span><b>Neues Profil erstellen</b><small>Erstes Gerät einer Person,<br>z. B. „Oskar“ oder „Mama“</small></button>
-          <button class="role-card" data-go="connect"><span class="rc-emoji">🔗</span><b>Mit bestehendem Profil verbinden</b><small>Du hast schon ein Profil auf<br>einem anderen Gerät</small></button>
-        </div>
-        <p class="muted tiny">Den Code zum Verbinden gibt es auf dem anderen Gerät unter Mehr → „Gerät verknüpfen“.</p>
-      </div>`;
+      box.innerHTML = V7.welcomeHTML({ legacy });
+    } else if (st === "found") {
+      V7.foundStep(box, { finish });
+    } else if (st === "join") {
+      V7.joinStep(box, { finish, code: extra.code || "" });
+      return;
     } else if (st === "create") {
       const existing = state.profiles.map((p) => `${p.role === "lieferant" ? "🛵" : "👑"} ${esc(p.name)}`).join(" · ");
       box.innerHTML = `<div class="acct-form">
@@ -1148,7 +1144,7 @@ function showAccountSetup({ step = "welcome", code = "" } = {}) {
         }
         btn.disabled = true; btn.classList.add("loading");
         try {
-          const r = await backend.rpc("profile_create", { p_name: name, p_role: role, p_device_name: $("#ac-dev", box).value, p_kind: deviceKind(), p_pin_hash: pin });
+          const r = await backend.rpc("profile_create", { p_name: name, p_role: role, p_device_name: $("#ac-dev", box).value, p_kind: deviceKind(), p_pin_hash: pin, p_invite: extra.invite || null });
           await finish(r, `Profil „${r.profile.name}“ erstellt!`);
         } catch (err) {
           btn.disabled = false; btn.classList.remove("loading");
@@ -1193,9 +1189,15 @@ function showAccountSetup({ step = "welcome", code = "" } = {}) {
     }
     $$("[data-go]", box).forEach((b) => (b.onclick = () => go(b.dataset.go)));
   };
+  goStep = go;
 
   const finish = async (r, msg) => {
     saveSession(r);
+    // jetzt gehoert das Geraet zu einer Familie: deren Einstellungen und Mitglieder laden
+    try {
+      state.settings = await backend.getSettings();
+      state.profiles = await backend.listProfiles();
+    } catch {}
     if (state.role === "auftraggeber") {
       state.me = r.profile.name; LS.set("me", r.profile.name);
       if (!state.settings.names.includes(r.profile.name)) state.settings = { ...state.settings, names: [...state.settings.names, r.profile.name] };
@@ -1208,8 +1210,9 @@ function showAccountSetup({ step = "welcome", code = "" } = {}) {
     await setRole(r.profile.role, true);
     reloadAll();
   };
-  go(step);
+  go(step, { code });
 }
+let goStep = () => {};
 
 async function scanQR(video, onCode) {
   try {
@@ -1372,7 +1375,7 @@ function mountSettings(view) {
   view.innerHTML = `<section class="page settings">
     <div class="page-head"><div><p class="eyebrow">Einstellungen</p><h1>Mehr</h1></div></div>
     <div class="settings-grid">
-    ${serverMode() ? profileCardHTML() : `<div class="card set-card">
+    ${serverMode() ? profileCardHTML() + V7.familyCardHTML() : `<div class="card set-card">
       <h3 class="card-title">${UI.user} Dieses Gerät</h3>
       <div class="set-row"><div><b>Rolle</b><small>${isA ? "👑 Auftraggeber (Eltern)" : "🛵 Lieferant"}</small></div><button class="btn btn-ghost btn-sm" data-action="switch-role">Rolle wechseln</button></div>
     </div>`}
@@ -1389,7 +1392,7 @@ function mountSettings(view) {
     ${V3.soundCardHTML()}
     ${V3.themeCardHTML()}
     ${isA ? `<div class="card set-card">
-      <h3 class="card-title">👨‍👩‍👦 Familie</h3>
+      <h3 class="card-title">👑 Auftraggeber & PIN</h3>
       <div class="set-row col"><div><b>Namen der Auftraggeber</b><small>Gilt für alle Geräte</small></div>
         <div class="seg-chips" id="names">${state.settings.names.map((n) => `<span class="chip on name-chip">${esc(n)}<button data-action="del-name" data-value="${esc(n)}" aria-label="${esc(n)} entfernen">×</button></span>`).join("")}<button class="chip chip-add" data-action="add-name">＋ Name</button></div></div>
       <div class="set-row"><div><b>${UI.lock} Eltern-PIN</b><small>${state.settings.pinHash ? "Aktiv – nötig, um Auftraggeber zu werden" : "Aus – jeder kann Auftraggeber werden"}</small></div>
@@ -1401,6 +1404,7 @@ function mountSettings(view) {
         : platform.iOS ? `<div class="set-row"><div><b>iPhone / iPad</b><small>Teilen → Zum Home-Bildschirm</small></div><button class="btn btn-gold btn-sm" data-action="install-guide">Anleitung</button></div>`
         : `<div class="set-row"><div><b>Als App installieren</b><small>${state.installPrompt ? "Eigenes Fenster, Icon in der Taskleiste" : "Im Browser-Menü: „App installieren“ (Chrome/Edge)"}</small></div>${state.installPrompt ? `<button class="btn btn-gold btn-sm" data-action="install">Installieren</button>` : `<button class="btn btn-ghost btn-sm" data-action="install-help">So geht's</button>`}</div>`}
     </div>
+    ${serverMode() ? V7.infoCardHTML() : ""}
     <div class="card set-card">
       <h3 class="card-title">${UI.wifi} Verbindung</h3>
       <div class="set-row"><div><b>${backend.mode === "demo" ? "Demo-Modus" : "Live-Server"}</b><small>${backend.mode === "demo" ? "Daten nur auf diesem Gerät. Server noch nicht eingerichtet." : esc(new URL(c.supabaseUrl).host)}</small></div><span class="conn conn-${{ live: "live", demo: "demo", offline: "off" }[state.conn] || "wait"}"><i></i>${{ live: "Live", demo: "Demo", offline: "Offline" }[state.conn] || "Verbinde…"}</span></div>
@@ -1455,9 +1459,9 @@ function confirmDialog(title, text, okLabel = "OK", danger = false) {
   });
 }
 
-function promptDialog(title, placeholder = "", value = "") {
+function promptDialog(title, placeholder = "", value = "", max = 20) {
   return new Promise((resolve) => {
-    const m = openModal(`<h2>${title}</h2><input class="input" id="pd-in" maxlength="20" placeholder="${esc(placeholder)}" value="${esc(value)}"><div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">Abbrechen</button><button class="btn btn-gold" id="pd-ok">OK</button></div>`, { cls: "small" });
+    const m = openModal(`<h2>${title}</h2><input class="input" id="pd-in" maxlength="${max}" placeholder="${esc(placeholder)}" value="${esc(value)}"><div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">Abbrechen</button><button class="btn btn-gold" id="pd-ok">OK</button></div>`, { cls: "small" });
     m._resolve = resolve;
     const inp = $("#pd-in", m);
     setTimeout(() => inp.focus(), 50);
@@ -1910,7 +1914,7 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (!el || el.disabled) return;
   if (el.dataset.seg) state.rewardSeg = el.dataset.seg;
-  const fn = CLICK[el.dataset.action] || V3.CLICK[el.dataset.action] || V4.CLICK[el.dataset.action] || V5.CLICK[el.dataset.action] || V6.CLICK[el.dataset.action];
+  const fn = CLICK[el.dataset.action] || V3.CLICK[el.dataset.action] || V4.CLICK[el.dataset.action] || V5.CLICK[el.dataset.action] || V6.CLICK[el.dataset.action] || V7.CLICK[el.dataset.action];
   if (fn) { e.preventDefault(); fn(el, e); }
 });
 document.addEventListener("keydown", (e) => {
@@ -2053,6 +2057,12 @@ V3.initV3({
 });
 V6.initV6({ state, backend, $, $$, esc, toast, serverMode, ordersArr, V4, tileByKey: (k) => V3.tileByKey(k), ordererName: () => V3.ordererName(), openOrderModal: (p) => V3.openOrderModal(p), queueOrder: (o) => V3.queueOrder(o) });
 V5.initV5({ state, backend, $, $$, esc, toast, openModal, closeModal, updateView, myProfile, serverMode });
+V7.initV7({
+  state, backend, $, $$, esc, toast, openModal, closeModal, confirmDialog, promptDialog, pinDialog, pinHash, UI, rel, VERSION,
+  deviceKind, qrSVG, scanQR, saveSession, localLogout: () => localLogout(), goStep: (s, x) => goStep(s, x),
+  refreshSettings: () => { if (state.tab === "einstellungen") mountView(); },
+});
+setOrderLookup((id) => state.orders.get(id));
 V4.initV4({
   state, backend, $, $$, esc, toast, openModal, closeModal, confirmDialog, setTab, updateView, mountView, updateBadges,
   mountLiveList, updateLiveList, mountHistory, updateHistory, ordersArr, myProfile, serverMode, orderNo, fmtTime, rel, mmss,
@@ -2102,9 +2112,10 @@ async function init() {
 
   try {
     await backend.init();
+    // zuerst das Geraet melden: verbindet die unsichtbare Anmeldung mit dem Profil (ohne Zutun)
+    await helloSession();
     state.settings = await backend.getSettings();
     if (serverMode()) state.profiles = await backend.listProfiles().catch(() => []);
-    await helloSession();
   } catch (e) {
     console.error(e);
     toast("Verbindung fehlgeschlagen", e.message, { tone: "red", icon: "📡", timeout: 9000 });
@@ -2116,18 +2127,20 @@ async function init() {
 
   const params = new URLSearchParams(location.search);
   const linkCode = (params.get("link") || "").replace(/\D/g, "").slice(0, 6);
-  if (linkCode) history.replaceState(null, "", location.pathname);
+  const joinCode = (params.get("join") || "").replace(/\D/g, "").slice(0, 6);
+  if (linkCode || joinCode) history.replaceState(null, "", location.pathname);
   if (serverMode() && !state.session) {
-    // Neu: jedes Geraet gehoert zu einem Profil
+    // Neu: jedes Geraet gehoert zu einem Profil in einer Familie
     renderShell();
     $("#view").innerHTML = "";
-    showAccountSetup({ step: linkCode ? "connect" : "welcome", code: linkCode });
+    showAccountSetup({ step: linkCode ? "connect" : joinCode ? "join" : "welcome", code: linkCode || joinCode });
   } else if (state.role) {
     state.tab = params.get("tab") || LS.get("tab." + state.role) || tabsFor(state.role)[0].id;
     if (!tabsFor(state.role).some((t) => t.id === state.tab)) state.tab = tabsFor(state.role)[0].id;
     renderShell();
     mountView();
     refreshPush(backend, state.role, state.device);
+    if (joinCode) toast("Du bist schon in einer Familie", `Dieses Gerät gehört zu „${esc(state.session?.family?.name || "")}“. Zum Wechseln: Mehr → Familie verlassen.`, { icon: "🏡", timeout: 9000 });
     if (linkCode) toast("Schon verknüpft", `Dieses Gerät gehört bereits zu „${myProfile()?.name || ""}“. Zum Wechseln: Mehr → Abmelden.`, { icon: "🔗" });
   } else {
     renderShell();

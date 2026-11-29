@@ -101,8 +101,10 @@ export async function buildPushRequest(sub, payload, vapid, opts = {}) {
 
 // ---------------------------------------------------------------- Texte
 
-export function orderNo(id) {
-  return "#LI-" + String(id).padStart(4, "0");
+// Auftragsnummer pro Familie (o.number); aeltere Aufrufe mit reiner id funktionieren weiter
+export function orderNo(x) {
+  const n = x && typeof x === "object" ? (x.number ?? x.id) : x;
+  return "#LI-" + String(n).padStart(4, "0");
 }
 
 function mmss(sec) {
@@ -130,7 +132,7 @@ export function fmtDue(iso) {
 }
 
 export function buildMessage(type, o, now = Date.now()) {
-  const no = orderNo(o.id);
+  const no = orderNo(o);
   const what = `${o.icon} ${o.title}`;
   const base = { type, orderId: o.id, tag: `order-${o.id}`, url: `./?order=${o.id}`, priority: o.priority };
   if (type === "new") {
@@ -169,7 +171,7 @@ export function buildMessage(type, o, now = Date.now()) {
 }
 
 export function buildReminderMessage(kind, o, now = Date.now()) {
-  const no = orderNo(o.id), what = `${o.icon} ${o.title}`;
+  const no = orderNo(o), what = `${o.icon} ${o.title}`;
   const base = { type: "reminder", orderId: o.id, tag: `remind-${o.id}`, url: `./?order=${o.id}` };
   if (kind === "overdue") return { ...base, title: `🔴 Überfällig · ${no}`, body: `${what}: Die Frist (${fmtDue(o.deadline)}) ist abgelaufen.`, requireInteraction: true };
   if (kind.startsWith("snz")) return { ...base, title: `⏰ Erinnerung · ${no}`, body: `Du wolltest erinnert werden: ${what}${o.deadline ? ` – ${humanLeft((new Date(o.deadline) - now) / 1000)}` : ""}` };
@@ -181,7 +183,7 @@ export function buildChatMessage(m, o) {
   return {
     type: "chat", messageId: m.id, tag: m.order_id ? `chat-o${m.order_id}` : "chat-family",
     url: m.order_id ? `./?tab=chat&thread=o${m.order_id}` : "./?tab=chat&thread=family",
-    title: o ? `💬 ${m.author} · ${orderNo(o.id)} ${o.icon} ${o.title}` : `💬 ${m.author} im Familien-Chat`,
+    title: o ? `💬 ${m.author} · ${orderNo(o)} ${o.icon} ${o.title}` : `💬 ${m.author} im Familien-Chat`,
     body: text,
   };
 }
@@ -210,11 +212,11 @@ export function euro(cents) {
   return (cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
 }
 
-export function buildTipMessage(t) {
+export function buildTipMessage(t, order = null) {
   return {
     type: "tip", tipId: t.id, orderId: t.order_id, tag: `tip-${t.id}`, url: "./?tab=trinkgeld",
     title: `💰 ${t.from_name} hat dir ${euro(t.amount_cents)} Trinkgeld gegeben!`,
-    body: (t.note ? `„${t.note}“ – ` : "") + (t.order_id ? `für ${orderNo(t.order_id)}. ` : "") + "Nur zum Mitschreiben – das Geld gibt es in bar. 💵",
+    body: (t.note ? `„${t.note}“ – ` : "") + (t.order_id ? `für ${orderNo(order || t.order_id)}. ` : "") + "Nur zum Mitschreiben – das Geld gibt es in bar. 💵",
   };
 }
 
@@ -281,9 +283,11 @@ async function filterByPrefs(subs, ev) {
   });
 }
 
-function targets(role, profiles) {
-  return rest("rpc/push_targets", { method: "POST", body: JSON.stringify({ p_role: role, p_profiles: profiles }) });
+// Push-Ziele immer nur innerhalb EINER Familie
+function targets(role, profiles, family) {
+  return rest("rpc/push_targets", { method: "POST", body: JSON.stringify({ p_role: role, p_profiles: profiles, p_family: family }) });
 }
+const nameFilter = (name) => encodeURIComponent(String(name || "").replace(/[%_*,()]/g, ""));
 
 async function sendOne(sub, msg, vapid, opts) {
   try {
@@ -329,31 +333,31 @@ export async function handler(req) {
       else if (kind.startsWith("snz")) ev = "snooze";
       else {
         // nur die letzte (kuerzeste) Erinnerung gilt als "wichtig"
-        const [fam] = await rest("app_settings?key=eq.family&select=value");
+        const [fam] = await rest(`app_settings?key=eq.family&family_id=eq.${o.family_id}&select=value`);
         const rems = (fam?.value?.reminders || [1440, 60]).map(Number);
         ev = Number(kind.slice(3)) === Math.min(...rems) ? "reminder" : "reminder_extra";
       }
-      subs = await targets("lieferant", o.courier_profile_id ? [o.courier_profile_id] : null);
+      subs = await targets("lieferant", o.courier_profile_id ? [o.courier_profile_id] : null, o.family_id);
       if (kind === "overdue") {
-        const p = await rest(`profiles?role=eq.auftraggeber&name=ilike.${encodeURIComponent(o.orderer.replace(/[%_*]/g, ""))}&select=id`);
-        subs = subs.concat(await targets("auftraggeber", p.length ? p.map((x) => x.id) : null));
+        const p = await rest(`profiles?role=eq.auftraggeber&family_id=eq.${o.family_id}&name=ilike.${nameFilter(o.orderer)}&select=id`);
+        subs = subs.concat(await targets("auftraggeber", p.length ? p.map((x) => x.id) : null, o.family_id));
       }
       opts = { ttl: 6 * 3600, urgency: kind === "overdue" ? "high" : "normal" };
     } else if (type === "chat") {
       const claimed = await rest("rpc/claim_chat", { method: "POST", body: JSON.stringify({ p_id: Number(messageId) }) });
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
       const m = claimed[0];
-      const [o] = m.order_id ? await rest(`orders?id=eq.${m.order_id}&select=id,icon,title`) : [null];
+      const [o] = m.order_id ? await rest(`orders?id=eq.${m.order_id}&family_id=eq.${m.family_id}&select=id,number,icon,title`) : [null];
       msg = buildChatMessage(m, o);
       ev = "chat";
-      subs = await rest("rpc/chat_targets", { method: "POST", body: JSON.stringify({ p_exclude: m.profile_id }) });
+      subs = await rest("rpc/chat_targets", { method: "POST", body: JSON.stringify({ p_exclude: m.profile_id, p_family: m.family_id }) });
       opts = { ttl: 12 * 3600, urgency: "normal" };
     } else if (type === "report") {
       const claimed = await rest("rpc/claim_report", { method: "POST", body: JSON.stringify({ p_id: Number(reportId) }) });
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
       msg = buildReportMessage(claimed[0]);
       ev = "report";
-      subs = await rest("rpc/report_targets", { method: "POST", body: "{}" });
+      subs = await rest("rpc/report_targets", { method: "POST", body: JSON.stringify({ p_family: claimed[0].family_id }) });
       opts = { ttl: 24 * 3600, urgency: "normal" };
     } else if (type === "voucher") {
       if (!["request", "accepted", "declined", "gift", "gift_parent"].includes(event)) return json({ error: "ungültige Anfrage" }, 400);
@@ -364,17 +368,18 @@ export async function handler(req) {
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
       msg = buildVoucherMessage(event, claimed[0]);
       ev = event === "request" ? "voucher_request" : event === "gift" || event === "gift_parent" ? "voucher_gift" : "voucher_decision";
-      subs = event === "request" ? await targets("auftraggeber", null)
-        : event === "gift_parent" ? await targets("auftraggeber", v.to_profile_id ? [v.to_profile_id] : null)
-        : await targets("lieferant", v.profile_id ? [v.profile_id] : null);
+      subs = event === "request" ? await targets("auftraggeber", null, v.family_id)
+        : event === "gift_parent" ? await targets("auftraggeber", v.to_profile_id ? [v.to_profile_id] : null, v.family_id)
+        : await targets("lieferant", v.profile_id ? [v.profile_id] : null, v.family_id);
       opts = { ttl: 24 * 3600, urgency: event === "request" ? "high" : "normal" };
     } else if (type === "tip") {
       const claimed = await rest("rpc/claim_tip", { method: "POST", body: JSON.stringify({ p_tip_id: Number(tipId ?? orderId) }) });
       if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
       const tip = claimed[0];
-      msg = buildTipMessage(tip);
+      const [to] = tip.order_id ? await rest(`orders?id=eq.${tip.order_id}&family_id=eq.${tip.family_id}&select=id,number`) : [null];
+      msg = buildTipMessage(tip, to);
       ev = "tip";
-      subs = await targets("lieferant", tip.to_profile_id ? [tip.to_profile_id] : null);
+      subs = await targets("lieferant", tip.to_profile_id ? [tip.to_profile_id] : null, tip.family_id);
       opts = { ttl: 24 * 3600, urgency: "normal" };
     } else {
       const role = TARGET[type];
@@ -392,12 +397,12 @@ export async function handler(req) {
       let profiles = null;
       if (role === "auftraggeber") {
         // nur an die Geraete der Person, die bestellt hat (falls es ein passendes Profil gibt)
-        const p = await rest(`profiles?role=eq.auftraggeber&name=ilike.${encodeURIComponent(o.orderer.replace(/[%_*]/g, ""))}&select=id`);
+        const p = await rest(`profiles?role=eq.auftraggeber&family_id=eq.${o.family_id}&name=ilike.${nameFilter(o.orderer)}&select=id`);
         if (p.length) profiles = p.map((x) => x.id);
       } else if (type !== "new" && o.courier_profile_id) {
         profiles = [o.courier_profile_id];
       }
-      subs = await targets(role, profiles);
+      subs = await targets(role, profiles, o.family_id);
       opts = { ttl: type === "new" ? 6 * 3600 : 24 * 3600, urgency: type === "new" ? "high" : "normal", topic: type === "new" && o.priority === "sofort" ? "sofort" : undefined };
     }
     subs = await filterByPrefs(subs, ev);

@@ -8,6 +8,16 @@ liefert ab und wird bewertet.
 - **Push:** echter Web Push (RFC 8291 + VAPID), ohne externe Bibliotheken
 - Ohne Server-Konfiguration läuft die App im **Demo-Modus** (nur lokal)
 
+## Neu in Version 5: Mehrere Familien
+- Jedes Gerät meldet sich unsichtbar an (Supabase Auth, anonym). Die Datenbank trennt Familien per RLS:
+  jede Familie sieht nur ihre eigenen Daten (`my_family()`), Server-Funktionen prüfen zusätzlich die Familie.
+- Neue Besucher: „Neue Familie gründen“ oder „Familie beitreten“ (6-stelliger Code / QR, 24 Std. gültig).
+- Auftragsnummern pro Familie (`orders.number`, neue Familien starten bei #LI-0001).
+- Mehr → Familie: einladen, Mitglieder verwalten, verlassen, löschen (doppelte Abfrage + Name eintippen).
+- Datenschutz-Seite, „Feedback geben 💬“ (Tabelle `feedback`, nur per SQL/Admin lesbar), Admin-Statistik (`app_admins`).
+- Datenbank: `supabase/migration_007_familien.sql` (Daten zuordnen) und `supabase/migration_008_familien_rls.sql` (Trennung).
+- Feedback lesen: `python tools/run_sql.py -q "select created_at, mood, body from feedback order by 1 desc"`
+
 ## Neu in Version 3
 - Schnellbestellung mit automatischen Favoriten (große Kacheln, „⚙️ Anpassen“, 5 Sek. Rückgängig)
 - Wiederkehrende Aufträge (pg_cron, jede Minute; Zeitzone Europe/Berlin)

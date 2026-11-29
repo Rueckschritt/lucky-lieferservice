@@ -1,6 +1,11 @@
 // Gleiche Texte wie in supabase/functions/send-push/index.ts (fuer Demo-Modus & In-App-Hinweise)
-export function orderNo(id) {
-  return "#LI-" + String(id).padStart(4, "0");
+// Auftragsnummer pro Familie: Auftrag-Objekt -> o.number, reine id -> Nummer aus den geladenen Auftraegen
+let lookup = () => null;
+export function setOrderLookup(fn) { lookup = fn; }
+export function orderNo(x) {
+  const o = x && typeof x === "object" ? x : lookup(Number(x));
+  const n = o?.number ?? (x && typeof x === "object" ? x.id : x);
+  return "#LI-" + String(n).padStart(4, "0");
 }
 
 export function mmss(sec) {
@@ -30,7 +35,7 @@ export function fmtDue(iso) {
 }
 
 export function buildMessage(type, o, now = Date.now()) {
-  const no = orderNo(o.id);
+  const no = orderNo(o);
   const what = `${o.icon} ${o.title}`;
   if (type === "new") {
     const prefix = o.priority === "sofort" ? "🚨🚨 SOFORT!!! " : o.priority === "dringend" ? "⚡ Dringend · " : "";

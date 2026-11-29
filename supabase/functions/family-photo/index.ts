@@ -1,9 +1,11 @@
 // Lucky Industries – Edge Function "family-photo"
 // Fotos beim Abliefern: privat in Supabase Storage. Nur verknuepfte Geraete der Familie
 // bekommen (zeitlich begrenzte) signierte Links zum Hochladen bzw. Ansehen.
+// Jedes Foto ist einer Familie zugeordnet (Tabelle photo_uploads) – fremde Fotos gibt es nie.
 //
 //   { action: "upload", token, orderId }  -> { path, signedToken }   (nur Lieferanten-Geraete)
 //   { action: "view",   token, orderIds } -> { urls: { [orderId]: url } }
+//   { action: "purge" }                   -> loescht Fotos geloeschter Familien endgueltig
 
 const BUCKET = "delivery-photos";
 const CORS = {
@@ -33,17 +35,31 @@ export async function handler(req) {
   try {
     const body = await req.json();
     const { action, token, orderId, orderIds } = body;
+
+    if (action === "purge") {
+      // Papierkorb (nur Pfade von geloeschten Familien) endgueltig leeren – harmlos, darf jeder anstossen
+      const paths = await call("/rest/v1/rpc/photo_trash_list", {});
+      if (paths?.length) {
+        await call(`/storage/v1/object/${BUCKET}`, { prefixes: paths }, "DELETE");
+        await call("/rest/v1/rpc/photo_trash_done", { p_paths: paths });
+      }
+      return json({ purged: paths?.length || 0 });
+    }
+
     const who = await call("/rest/v1/rpc/token_profile", { p_token: String(token || "") });
     if (!who) return json({ error: "Dieses Gerät ist nicht verknüpft." }, 403);
+    const fam = who.family_id;
+    const register = (path) => call("/rest/v1/rpc/photo_register", { p_family: fam, p_path: path });
 
     if (action === "upload") {
       if (who.role !== "lieferant") return json({ error: "Nur der Lieferant lädt Fotos hoch." }, 403);
       const id = Number(orderId);
-      const [o] = await call(`/rest/v1/orders?id=eq.${id}&select=id,status`, null, "GET");
+      const [o] = await call(`/rest/v1/orders?id=eq.${id}&family_id=eq.${fam}&select=id,status`, null, "GET");
       if (!o) return json({ error: "Auftrag nicht gefunden." }, 404);
       if (o.status === "abgeliefert" || o.status === "storniert") return json({ error: "Auftrag ist schon abgeschlossen." }, 409);
       const path = `orders/${id}/${crypto.randomUUID()}.jpg`;
       const r = await call(`/storage/v1/object/upload/sign/${BUCKET}/${path}`, {});
+      await register(path);
       const signedToken = new URL(r.url, "http://x").searchParams.get("token");
       return json({ path, signedToken });
     }
@@ -52,13 +68,16 @@ export async function handler(req) {
       if (action === "attach-upload" && who.role !== "auftraggeber") return json({ error: "Nur Auftraggeber hängen Fotos an." }, 403);
       const path = `${action === "chat-upload" ? "chat" : "attach"}/${crypto.randomUUID()}.jpg`;
       const r = await call(`/storage/v1/object/upload/sign/${BUCKET}/${path}`, {});
+      await register(path);
       const signedToken = new URL(r.url, "http://x").searchParams.get("token");
       return json({ path, signedToken });
     }
 
     if (action === "sign") {
-      const paths = (Array.isArray(body.paths) ? body.paths : []).map(String)
+      const wanted = (Array.isArray(body.paths) ? body.paths : []).map(String)
         .filter((p) => /^(orders\/\d+|attach|chat)\/[a-f0-9-]+\.jpg$/.test(p)).slice(0, 60);
+      // nur Fotos der eigenen Familie
+      const paths = wanted.length ? await call("/rest/v1/rpc/photo_allowed", { p_family: fam, p_paths: wanted }) : [];
       if (!paths.length) return json({ urls: {} });
       const signed = await call(`/storage/v1/object/sign/${BUCKET}`, { expiresIn: 3600, paths });
       const urls = {};
@@ -69,7 +88,7 @@ export async function handler(req) {
     if (action === "view") {
       const ids = (Array.isArray(orderIds) ? orderIds : [orderId]).map(Number).filter(Number.isFinite).slice(0, 50);
       if (!ids.length) return json({ urls: {} });
-      const rows = await call(`/rest/v1/orders?id=in.(${ids.join(",")})&photo_path=not.is.null&select=id,photo_path`, null, "GET");
+      const rows = await call(`/rest/v1/orders?id=in.(${ids.join(",")})&family_id=eq.${fam}&photo_path=not.is.null&select=id,photo_path`, null, "GET");
       const urls = {};
       if (rows.length) {
         const signed = await call(`/storage/v1/object/sign/${BUCKET}`, { expiresIn: 3600, paths: rows.map((r) => r.photo_path) });
