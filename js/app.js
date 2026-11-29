@@ -12,7 +12,7 @@ import * as V5 from "./v5.js";
 import * as V6 from "./v6.js";
 import * as V7 from "./v7.js";
 
-const VERSION = "5.0.1";
+const VERSION = "5.1.0";
 const backend = createBackend();
 window.__lucky = { backend }; // fuer Tests in der Konsole
 
@@ -145,8 +145,21 @@ function newForm() {
     custom: false,
     customMin: "",
     prio: "normal",
-    orderer: [myProfile()?.role === "auftraggeber" ? myProfile().name : null, state.me].find((n) => n && state.settings.names.includes(n)) || state.settings.names[0] || "Mama",
+    orderer: myOrderer(),
   };
+}
+
+/** Besteller ist immer das eigene Profil dieses Geraets (Demo-Modus: gespeicherter Name) */
+function myOrderer() {
+  const p = myProfile();
+  if (serverMode()) return p?.name || "";
+  return [state.me].find((n) => n && state.settings.names.includes(n)) || state.settings.names[0] || "Mama";
+}
+/** Ist das mein eigener Auftrag? (nur der Besteller bewertet und storniert) */
+function isMine(o) {
+  if (!serverMode()) return true;
+  const p = myProfile();
+  return !!p && p.role === "auftraggeber" && String(o.orderer || "").trim().toLowerCase() === p.name.trim().toLowerCase();
 }
 
 // ------------------------------------------------------------------ Tabs
@@ -173,7 +186,10 @@ function renderShell() {
   const app = $("#app");
   app.dataset.role = state.role || "";
   const roleLabel = state.role === "lieferant" ? "Lieferant" : "Auftraggeber";
-  $("#role-pill").innerHTML = state.role ? `${state.role === "lieferant" ? "🛵" : "👑"}<span> ${esc(myProfile()?.name || roleLabel)}</span>` : "";
+  const who = myProfile()?.name;
+  $("#role-pill").innerHTML = state.role ? (serverMode() && who ? `👤<span class="rp-name">${esc(who)}</span>` : `${state.role === "lieferant" ? "🛵" : "👑"}<span> ${esc(roleLabel)}</span>`) : "";
+  $("#role-pill").title = who ? `Angemeldet als ${who} (${roleLabel})` : roleLabel;
+  $("#role-pill").setAttribute("aria-label", who ? `Angemeldet als ${who}, ${roleLabel}` : roleLabel);
   $("#tabs").dataset.n = tabsFor(state.role).length;
   renderConn();
   renderTabs();
@@ -359,7 +375,10 @@ function actionsHTML(o, readonly) {
     unterwegs: "🛵 Unterwegs zu dir – Tür freihalten!",
   };
   if (OPEN.includes(o.status)) {
-    return `<div class="oc-actions split"><p class="oc-line">${lines[o.status]}</p><button class="btn btn-ghost btn-sm" data-action="cancel" data-id="${id}">Stornieren</button></div>`;
+    return `<div class="oc-actions split"><p class="oc-line">${lines[o.status]}</p>${isMine(o) ? `<button class="btn btn-ghost btn-sm" data-action="cancel" data-id="${id}">Stornieren</button>` : ""}</div>`;
+  }
+  if (o.status === "abgeliefert" && o.rating == null && !isMine(o)) {
+    return `<p class="oc-wait"><span class="dots"><i></i><i></i><i></i></span> Warte auf Bewertung von ${esc(o.orderer)}…</p>${actionsHTML(o, true)}`;
   }
   if (o.status === "abgeliefert" && o.rating == null) {
     const d = state.drafts[id] || { stars: 0, comment: "" };
@@ -606,11 +625,10 @@ function mountOrderForm(view) {
     <div class="page-head"><div><p class="eyebrow">Neuer Auftrag</p><h1>Was darf's sein?</h1></div></div>
     <div class="order-grid">
       <form class="order-form" id="order-form" autocomplete="off" onsubmit="return false">
-        <div class="step"><h3><span class="num">1</span>Wer bestellt?</h3><div class="seg-chips" id="who">${whoHTML()}</div></div>
-        <div class="step"><h3><span class="num">2</span>Auftrag wählen</h3>
+        <div class="step"><h3><span class="num">1</span>Auftrag wählen</h3>
           <div class="cat-grid">${CATEGORIES.map((c) => `<button type="button" class="cat-tile ${c.id === f.cat ? "on" : ""}" data-action="cat" data-value="${c.id}">
             <span class="ct-icon cat-${c.id}">${ICONS[c.id]}</span><span class="ct-title">${c.title}</span></button>`).join("")}</div></div>
-        <div class="step"><h3><span class="num">3</span>Details &amp; Wünsche</h3>
+        <div class="step"><h3><span class="num">2</span>Details &amp; Wünsche</h3>
           <div id="details" class="details">${detailsHTML()}</div>
           <label class="field"><span class="f-label">Notiz / eigener Text</span><textarea class="input" rows="2" maxlength="300" id="note" placeholder="z. B. In die blaue Tasse, bitte 💙">${esc(f.note)}</textarea></label>
         </div>
@@ -619,9 +637,9 @@ function mountOrderForm(view) {
           const chips = `<div class="seg-chips" id="limits">${[5, 10, 15, 30].map((m) => `<button type="button" class="chip chip-lg ${!f.custom && f.limit === m * 60 ? "on" : ""}" data-action="limit" data-value="${m}">${m} Min.</button>`).join("")}
             <button type="button" class="chip chip-lg ${f.custom ? "on" : ""}" data-action="limit" data-value="custom">⏱ Eigene</button></div>
           <label class="field custom-limit" ${f.custom ? "" : "hidden"}><span class="f-label">Eigene Zeit in Minuten</span><input class="input" type="number" min="1" max="240" inputmode="numeric" id="custom-min" value="${esc(f.customMin)}" placeholder="z. B. 45"></label>`;
-          return serverMode() ? V4.timeStepHTML(chips) : `<div class="step"><h3><span class="num">4</span>Zeitlimit</h3>${chips}</div>`;
+          return serverMode() ? V4.timeStepHTML(chips) : `<div class="step"><h3><span class="num">3</span>Zeitlimit</h3>${chips}</div>`;
         })()}
-        <div class="step"><h3><span class="num">5</span>Priorität</h3>
+        <div class="step"><h3><span class="num">4</span>Priorität</h3>
           <div class="prio-seg" id="prio">${PRIORITIES.map((p) => `<button type="button" class="prio-btn p-${p.id} ${p.id === f.prio ? "on" : ""}" data-action="prio" data-value="${p.id}"><span>${p.emoji}</span>${p.label}</button>`).join("")}</div>
         </div>
         ${serverMode() ? V4.moreStepsHTML() + V3.extraStepsHTML() : ""}
@@ -658,7 +676,7 @@ async function sendOrder(btn) {
     category: f.cat,
     title: titleFor(f.cat, f.details),
     icon: cat.emoji,
-    orderer: f.orderer,
+    orderer: myOrderer(),
     details: f.details,
     summary: summarize(f.cat, f.details),
     note: f.note.trim() || null,
@@ -1354,7 +1372,7 @@ function profileCardHTML() {
     <div class="set-row"><div><b>${UI.link} Gerät verknüpfen</b><small>Code + QR-Code für ein weiteres Gerät (10 Min. gültig)</small></div><button class="btn btn-gold btn-sm" data-action="link-device">Code zeigen</button></div>
     <div class="set-row"><div><b>Meine Geräte</b><small>Alle Geräte dieses Profils, Push an/aus, entfernen</small></div><button class="btn btn-ghost btn-sm" data-action="my-devices">Anzeigen</button></div>
     ${V3.profileExtraHTML()}
-    <div class="set-row"><div><b>Abmelden</b><small>Dieses Gerät vom Profil trennen</small></div><button class="btn btn-ghost btn-sm" data-action="logout">Abmelden</button></div>
+    <div class="set-row"><div><b>Abmelden</b><small>Trennt dieses Gerät vom Profil. Wieder verbinden nur mit einem Code von einem Gerät dieses Profils.</small></div><button class="btn btn-ghost btn-sm" data-action="logout">Abmelden</button></div>
   </div>`;
 }
 
@@ -1393,8 +1411,8 @@ function mountSettings(view) {
     ${V3.themeCardHTML()}
     ${isA ? `<div class="card set-card">
       <h3 class="card-title">👑 Auftraggeber & PIN</h3>
-      <div class="set-row col"><div><b>Namen der Auftraggeber</b><small>Gilt für alle Geräte</small></div>
-        <div class="seg-chips" id="names">${state.settings.names.map((n) => `<span class="chip on name-chip">${esc(n)}<button data-action="del-name" data-value="${esc(n)}" aria-label="${esc(n)} entfernen">×</button></span>`).join("")}<button class="chip chip-add" data-action="add-name">＋ Name</button></div></div>
+      ${serverMode() ? "" : `<div class="set-row col"><div><b>Namen der Auftraggeber</b><small>Gilt für alle Geräte</small></div>
+        <div class="seg-chips" id="names">${state.settings.names.map((n) => `<span class="chip on name-chip">${esc(n)}<button data-action="del-name" data-value="${esc(n)}" aria-label="${esc(n)} entfernen">×</button></span>`).join("")}<button class="chip chip-add" data-action="add-name">＋ Name</button></div></div>`}
       <div class="set-row"><div><b>${UI.lock} Eltern-PIN</b><small>${state.settings.pinHash ? "Aktiv – nötig, um Auftraggeber zu werden" : "Aus – jeder kann Auftraggeber werden"}</small></div>
         <div class="btn-row"><button class="btn btn-ghost btn-sm" data-action="set-pin">${state.settings.pinHash ? "Ändern" : "PIN setzen"}</button>${state.settings.pinHash ? `<button class="btn btn-ghost btn-sm" data-action="remove-pin">Entfernen</button>` : ""}</div></div>
     </div>` : ""}
@@ -2094,7 +2112,7 @@ async function init() {
   backend.onChange((o, kind) => { if (kind === "reload") { reloadAll(); V3.loadAll().then(updateView); } else if (o) applyOrder(o); });
   backend.onSettings((s) => {
     state.settings = s;
-    if (state.tab === "bestellen" && $("#who") && state.form) {
+    if (!serverMode() && state.tab === "bestellen" && $("#who") && state.form) {
       if (!s.names.includes(state.form.orderer)) state.form.orderer = s.names[0];
       $("#who").innerHTML = whoHTML();
     }

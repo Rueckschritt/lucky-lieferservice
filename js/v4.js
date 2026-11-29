@@ -479,7 +479,7 @@ function plannedHTML() {
     return `${head}<li class="plan-row" style="--g:${g.color}" data-action="open-order" data-id="${o.id}">
       <span class="pl-time">${hhmm(s)}</span><span class="h-icon cat-${o.category}">${ICONS[o.category] || ICONS.sonstiges}</span>
       <div><b>${C.esc(o.title)}</b><small>für ${C.esc(o.orderer)} · ${o.timer_kind === "frist" ? `Frist bis ${fmtDue(o.deadline)}` : o.timer_kind === "kein" ? "kein Timer" : `${Math.round(o.time_limit_sec / 60)} Min.-Timer`}${(o.checklist || []).length ? ` · ☑️ ${o.checklist.length}` : ""}</small></div>
-      ${C.state.role === "auftraggeber" ? `<button class="icon-btn danger" data-action="cancel" data-id="${o.id}" aria-label="Absagen">${UI.x}</button>` : `<span class="badge grp" style="--g:${g.color}">${g.emoji}</span>`}
+      ${C.state.role === "auftraggeber" && String(o.orderer).toLowerCase() === String(C.myProfile()?.name || "").toLowerCase() ? `<button class="icon-btn danger" data-action="cancel" data-id="${o.id}" aria-label="Absagen">${UI.x}</button>` : `<span class="badge grp" style="--g:${g.color}">${g.emoji}</span>`}
     </li>`;
   }).join("")}</ul>`;
 }

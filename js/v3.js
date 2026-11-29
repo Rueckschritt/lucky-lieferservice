@@ -57,6 +57,8 @@ let pending = null;
 
 export function ordererName() {
   const s = C.state;
+  // Server: immer das eigene Profil – keine Auswahl mehr
+  if (C.serverMode()) return C.myProfile()?.name || "";
   if (!s.quickWho || !s.settings.names.includes(s.quickWho)) s.quickWho = C.myProfile()?.role === "auftraggeber" ? C.myProfile().name : s.settings.names[0];
   return s.quickWho || "Mama";
 }
@@ -79,7 +81,7 @@ export function mountQuick(view) {
   const names = C.state.settings.names;
   view.innerHTML = `<section class="page quick-page">
     <div class="page-head"><div><p class="eyebrow">Schnellbestellung</p><h1>Was darf's sein, ${C.esc(who)}?</h1></div>
-      ${names.length > 1 ? `<div class="who-switch">${names.map((n) => `<button class="chip chip-sm ${n === who ? "on" : ""}" data-action="quick-who" data-value="${C.esc(n)}">${C.esc(n)}</button>`).join("")}</div>` : ""}</div>
+      ${!C.serverMode() && names.length > 1 ? `<div class="who-switch">${names.map((n) => `<button class="chip chip-sm ${n === who ? "on" : ""}" data-action="quick-who" data-value="${C.esc(n)}">${C.esc(n)}</button>`).join("")}</div>` : ""}</div>
     <div class="quick-grid" id="quick-grid"></div>
     <button class="quick-new" data-action="quick-new"><span>${UI.plus}</span><div><b>Eigener Auftrag</b><small>Alle Optionen: Details, Zeitlimit, Priorität, Foto, Wiederholen</small></div></button>
     <section class="recurring-box">
@@ -203,10 +205,10 @@ export function extraStepsHTML() {
   const f = C.state.form;
   const r = f.repeat || { kind: "aus", days: [1, 2, 3, 4, 5], time: "07:00", now: false };
   f.repeat = r;
-  return `<div class="step"><h3><span class="num">6</span>Foto beim Abliefern</h3>
+  return `<div class="step"><h3><span class="num">5</span>Foto beim Abliefern</h3>
       <label class="field toggle-row"><span class="f-label">📸 Foto beim Abliefern verlangen</span><input type="checkbox" class="switch" id="photo-req" ${f.photo ? "checked" : ""}></label>
       <p class="muted tiny">Der Lieferant muss dann ein Foto machen oder hochladen. Nur die Familie kann es sehen.</p></div>
-    <div class="step"><h3><span class="num">7</span>Wiederholen 🔁</h3>
+    <div class="step"><h3><span class="num">6</span>Wiederholen 🔁</h3>
       <div class="seg-chips" id="rep-kinds">${[["aus", "Einmalig"], ["taeglich", "Täglich"], ["wochentage", "An Wochentagen"], ["woechentlich", "Wöchentlich"]].map(([id, l]) => `<button type="button" class="chip ${r.kind === id ? "on" : ""}" data-action="rep-kind" data-value="${id}">${l}</button>`).join("")}</div>
       <div class="rep-opts" id="rep-opts">
         <div class="seg-chips rep-days" id="rep-days">${WD.map((d, i) => `<button type="button" class="chip chip-sm ${r.days.includes(i + 1) ? "on" : ""}" data-action="rep-day" data-value="${i + 1}">${d}</button>`).join("")}</div>
@@ -276,12 +278,12 @@ function updateRecurringList() {
       <span class="h-icon cat-${C.esc(r.template.category)}">${ICONS[r.template.category] || ICONS.sonstiges}</span>
       <div class="rec-main"><b>${C.esc(r.template.title)} <small>für ${C.esc(r.orderer)}</small></b>
         <small>🔁 ${scheduleText(r)}${r.paused ? " · ⏸ pausiert" : ` · nächster: ${fmtNext(r)}`}</small></div>
-      <div class="rec-btns">
+      ${String(r.orderer).toLowerCase() !== String(C.myProfile()?.name || "").toLowerCase() ? "" : `<div class="rec-btns">
         <button class="icon-btn" data-action="rec-pause" data-id="${r.id}" aria-label="${r.paused ? "Fortsetzen" : "Pausieren"}">${r.paused ? "▶" : "⏸"}</button>
         <button class="icon-btn" data-action="rec-edit" data-id="${r.id}" aria-label="Bearbeiten">✎</button>
         <button class="icon-btn danger" data-action="rec-del" data-id="${r.id}" aria-label="Löschen">${UI.x}</button>
-      </div></li>`).join("")}</ul>`
-    : `<p class="muted rec-empty">Noch keine. Z. B. „Mo–Fr um 7:00 Kaffee für Papa“ – über <b>⚙️ Anpassen</b> → <b>Wiederholen</b>.</p>`;
+      </div>`}</li>`).join("")}</ul>`
+    : `<p class="muted rec-empty">Noch keine. Z. B. „Mo–Fr um 7:00 Kaffee“ – über <b>⚙️ Anpassen</b> → <b>Wiederholen</b>.</p>`;
 }
 
 // ================================================================== Foto beim Abliefern

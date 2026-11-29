@@ -112,7 +112,8 @@ p { margin: 0; }
   .topbar { padding-left: 14px; padding-right: 14px; }
   .brand-text b { letter-spacing: .14em; font-size: 12px; }
   .brand-logo { width: 34px; height: 34px; }
-  .conn span, .role-pill span { display: none; }
+  .conn span, .role-pill span:not(.rp-name) { display: none; }
+  .role-pill { padding: 6px 10px; font-size: 12px; }
   .conn { padding: 8px; }
 }
 .install-banner {
@@ -1525,3 +1526,6 @@ body.sheet-open { overflow: hidden; }
 .ad-fb-mood { font-size: 20px; }
 .ad-fb p { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ad-fb small { color: var(--muted); font-size: 11px; }
+
+/* v5.1: oben anzeigen, als wer man angemeldet ist */
+.role-pill .rp-name { margin-left: 5px; display: inline-block; max-width: 120px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }

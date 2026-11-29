@@ -8,6 +8,12 @@ liefert ab und wird bewertet.
 - **Push:** echter Web Push (RFC 8291 + VAPID), ohne externe Bibliotheken
 - Ohne Server-Konfiguration läuft die App im **Demo-Modus** (nur lokal)
 
+## Neu in Version 5.1: Jedes Gerät handelt nur als sein Profil
+- Besteller ist immer das Profil des Geräts (keine Auswahl „Wer bestellt?“), oben steht „👤 Name“.
+- Bewerten und Stornieren nur durch den Besteller selbst; Lieferant setzt Status und sich selbst als Lieferant.
+- Abgesichert in der Datenbank (`orders_before_write` + `my_profile()`), auch gegen direkte API-Aufrufe:
+  `supabase/migration_010_eigenes_profil.sql`. Test: `python tools/test_eigenes_profil.py`
+
 ## Neu in Version 5: Mehrere Familien
 - Jedes Gerät meldet sich unsichtbar an (Supabase Auth, anonym). Die Datenbank trennt Familien per RLS:
   jede Familie sieht nur ihre eigenen Daten (`my_family()`), Server-Funktionen prüfen zusätzlich die Familie.
