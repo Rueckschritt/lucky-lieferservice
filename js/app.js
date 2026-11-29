@@ -12,7 +12,7 @@ import * as V5 from "./v5.js";
 import * as V6 from "./v6.js";
 import * as V7 from "./v7.js";
 
-const VERSION = "5.0.0";
+const VERSION = "5.0.1";
 const backend = createBackend();
 window.__lucky = { backend }; // fuer Tests in der Konsole
 
@@ -2102,7 +2102,7 @@ async function init() {
   });
   backend.onTips((t) => applyTip(t));
   backend.onTable((table, p) => { if (!V4.onTable(table, p)) V3.onTable(table, p); });
-  backend.onProfiles(() => backend.listProfiles().then((p) => { state.profiles = p; }).catch(() => {}));
+  backend.onProfiles(() => backend.listProfiles().then((p) => { state.profiles = p; if (state.tab === "einstellungen") updateSettings($("#view")); }).catch(() => {}));
   backend.onNotify(async (type, o) => {
     // Demo-Modus: Benachrichtigung zeigen, wenn diese Rolle gemeint ist
     if (TARGET[type] !== state.role) return;

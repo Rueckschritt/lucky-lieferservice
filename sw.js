@@ -1,5 +1,5 @@
 // Lucky Industries Lieferservice – Service Worker (Offline-Cache + Web Push)
-const CACHE = "lucky-v5.0.0";
+const CACHE = "lucky-v5.0.1";
 const ASSETS = [
   "./", "./index.html", "./styles.css", "./config.js", "./manifest.webmanifest",
   "./js/app.js", "./js/data.js", "./js/catalog.js", "./js/effects.js", "./js/push.js", "./js/stats.js", "./js/messages.js", "./js/tips.js", "./js/v3.js", "./js/logic.js", "./js/themes.js", "./js/v4.js", "./js/v5.js", "./js/v6.js", "./js/v7.js",
