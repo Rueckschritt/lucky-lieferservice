@@ -19,6 +19,7 @@ const EVENTS = {
     ["voucher_request", "🎟️ Lieferant möchte Gutschein einlösen"],
     ["voucher_gift", "🎁 Gutschein geschenkt bekommen"],
     ["chat", "💬 Chat-Nachrichten"],
+    ["note", "📝 Neue Notiz an der Familien-Pinnwand"],
     ["report", "📊 Wochenbericht (So 18 Uhr)"],
   ],
   lieferant: [
@@ -33,6 +34,7 @@ const EVENTS = {
     ["rated", "⭐ Bewertung erhalten"],
     ["cancelled", "❌ Auftrag storniert"],
     ["chat", "💬 Chat-Nachrichten"],
+    ["note", "📝 Neue Notiz an der Familien-Pinnwand"],
   ],
 };
 let prefs = { mode: "wichtig", events: {} };
@@ -92,11 +94,14 @@ let S = null; // aktueller Sheet-Zustand
 
 function primaryOf(t) {
   if (t.category === "sonstiges") return { special: CUSTOM_PRIMARY[t.details?.__primary] || "limit" };
-  return PRIMARY[t.category] || { special: "limit" };
+  const p = PRIMARY[t.category] || { special: "limit" }, fixed = t.details?.__fixed || [];
+  if (!p.field || !fixed.includes(p.field)) return p;
+  const other = CAT[t.category].fields.find((f) => ["slider", "choice"].includes(f.type) && !fixed.includes(f.key));
+  return other ? { field: other.key } : { special: "limit" };
 }
 
 export function openSheet(tile, orderer) {
-  const mine = C.ordersArr().filter((o) => o.orderer === orderer && o.category === tile.category && o.status !== "storniert" && (tile.category !== "sonstiges" || o.title === tile.title));
+  const mine = C.ordersArr().filter((o) => o.orderer === orderer && o.category === tile.category && o.status !== "storniert" && (tile.category !== "sonstiges" || o.title === tile.title) && (o.details?.__item ?? null) === (tile.details?.__item ?? null));
   const last = mine[0];
   const details = structuredClone(tile.details || {});
   const prim = primaryOf(tile);

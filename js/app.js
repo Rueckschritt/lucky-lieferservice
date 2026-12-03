@@ -11,8 +11,10 @@ import * as V4 from "./v4.js";
 import * as V5 from "./v5.js";
 import * as V6 from "./v6.js";
 import * as V7 from "./v7.js";
+import * as V8 from "./v8.js";
+import * as V9 from "./v9.js";
 
-const VERSION = "5.1.0";
+const VERSION = "6.0.0";
 const backend = createBackend();
 window.__lucky = { backend }; // fuer Tests in der Konsole
 
@@ -201,7 +203,7 @@ function renderTabs() {
   $("#tabs").innerHTML = tabs.map((t) => {
     const n = t.badge ? t.badge() : 0;
     return `<button class="tab ${state.tab === t.id ? "active" : ""}" data-action="tab" data-tab="${t.id}" aria-label="${t.label}">
-      <span class="tab-icon">${t.icon}${n ? `<b class="tab-badge">${n}</b>` : ""}</span><span class="tab-label">${t.label}</span></button>`;
+      <span class="tab-icon">${t.icon}${n ? `<b class="tab-badge">${n}</b>` : t.id === "chat" && V8.notesUnread() ? `<b class="tab-dot"></b>` : ""}</span><span class="tab-label">${t.label}</span></button>`;
   }).join("") + (tabs.length ? `<span class="tab-glider"></span>` : "");
   moveGlider();
   requestAnimationFrame(moveGlider);
@@ -223,6 +225,8 @@ function updateBadges() {
     const n = t.badge();
     const icon = $(`#tabs [data-tab="${t.id}"] .tab-icon`);
     if (!icon) continue;
+    icon.querySelector(".tab-dot")?.remove();
+    if (!n && t.id === "chat" && V8.notesUnread()) icon.insertAdjacentHTML("beforeend", `<b class="tab-dot"></b>`);
     let b = icon.querySelector(".tab-badge");
     if (n && !b) { b = document.createElement("b"); b.className = "tab-badge"; icon.appendChild(b); }
     if (b) { if (n) { if (b.textContent !== String(n)) { b.textContent = n; b.classList.remove("bump"); void b.offsetWidth; b.classList.add("bump"); } } else b.remove(); }
@@ -358,7 +362,8 @@ function actionsHTML(o, readonly) {
     const rated = o.rating != null ? `${starsHTML(o.rating)}${o.rating_comment ? `<p>„${esc(o.rating_comment)}“</p>` : ""}` : "";
     const tipLine = tipSum ? `<span class="tip-pill">💰 ${euro(tipSum)} Trinkgeld${tips.every((t) => tipStatus(t) === "ausgezahlt") ? " · erhalten ✅" : ""}</span>` : "";
     if (!rated && !tipLine && !canTip) return "";
-    return `<div class="oc-rated">${rated}<div class="oc-tiprow">${tipLine}${canTip ? `<button class="btn btn-ghost btn-sm" data-action="tip-later" data-id="${o.id}">💰 ${tipSum ? "Mehr " : ""}Trinkgeld geben</button>` : ""}</div></div>`;
+    const pin = serverMode() && o.rating_comment && isMine(o) ? `<button class="btn btn-ghost btn-sm" data-action="wall-set" data-id="${o.id}" data-f="wall">📌 ${o.wall ? "Von der Pinnwand nehmen" : "An die Pinnwand"}</button>` : "";
+    return `<div class="oc-rated">${rated}<div class="oc-tiprow">${tipLine}${pin}${canTip ? `<button class="btn btn-ghost btn-sm" data-action="tip-later" data-id="${o.id}">💰 ${tipSum ? "Mehr " : ""}Trinkgeld geben</button>` : ""}</div></div>`;
   }
   const id = o.id;
   if (state.role === "lieferant") {
@@ -388,6 +393,7 @@ function actionsHTML(o, readonly) {
       <p class="rate-label">${RATE_LABELS[d.stars]}</p>
       <div class="quick">${QUICK.map((q) => `<button class="chip chip-sm" data-action="quick" data-id="${id}" data-text="${esc(q)}">${q}</button>`).join("")}</div>
       <textarea class="input" rows="2" data-draft="${id}" maxlength="200" placeholder="Kommentar (optional)">${esc(d.comment)}</textarea>
+      ${serverMode() ? `<label class="wall-check"><input type="checkbox" data-draftwall="${id}" ${d.wall ? "checked" : ""}> 📌 An die Pinnwand <small>(mit Kommentar)</small></label>` : ""}
       ${serverMode() ? tipPickerHTML(String(id)) : ""}
       <button class="btn btn-gold btn-lg" data-action="rate" data-id="${id}" ${d.stars ? "" : "disabled"}>Bewertung abschicken</button>
     </div>`;
@@ -450,7 +456,7 @@ function orderCardHTML(o, readonly = false) {
       ${o.note ? `<blockquote class="oc-note">${esc(o.note)}</blockquote>` : ""}
       ${o.photo_path ? `<button class="oc-photo" data-action="photo-view" data-id="${o.id}" aria-label="Foto ansehen"><img data-photo="${o.id}" alt="Foto der Lieferung"><span>📸 Foto</span></button>` : o.photo_required && o.status !== "abgeliefert" && o.status !== "storniert" ? `<span class="badge photo-req">📸 Foto beim Abliefern</span>` : ""}
       ${o.recurring_id ? `<span class="badge rec-badge">🔁 automatisch</span>` : ""}
-      ${serverMode() ? V4.extrasHTML(o, readonly) : ""}
+      ${serverMode() ? V4.extrasHTML(o, readonly) + V8.orderExtraHTML(o, readonly) : ""}
     </div>
     ${(serverMode() && V4.timerAltHTML(o)) || timerHTML(o)}
   </div>
@@ -800,13 +806,14 @@ function updateStats() {
   if (key === lastStatsKey) return;
   lastStatsKey = key;
   if (!s.deliveredCount) {
-    body.innerHTML = `${V3.reportsCardHTML()}<div class="empty"><div class="empty-art">🏆</div><h2>Noch keine Lieferungen</h2><p>Die Statistik wartet auf ihren ersten Helden.</p></div>${serverMode() && ts.count ? tipStatsHTML(ts) : ""}${badgesHTML(s)}`;
+    body.innerHTML = `${V9.statsHTML()}${V3.reportsCardHTML()}<div class="empty"><div class="empty-art">🏆</div><h2>Noch keine Lieferungen</h2><p>Die Statistik wartet auf ihren ersten Helden.</p></div>${serverMode() && ts.count ? tipStatsHTML(ts) : ""}${badgesHTML(s)}`;
     return;
   }
   const pct = Math.round((s.onTimeCount / s.deliveredCount) * 100);
   const maxDay = Math.max(1, ...s.days.map((d) => d.count));
   const people = Object.entries(s.byPerson).sort((a, b) => b[1].count - a[1].count);
   body.innerHTML = `
+  ${V9.statsHTML()}
   ${V3.reportsCardHTML()}
   ${V3.recordsCardHTML()}
   <div class="stats-grid">
@@ -1226,7 +1233,9 @@ function showAccountSetup({ step = "welcome", code = "" } = {}) {
     toast(msg, `${r.profile.role === "lieferant" ? "🛵 Lieferant" : "👑 Auftraggeber"} · dieses Gerät: ${r.device.name}`, { icon: "🔗", tone: "green" });
     state.form = null;
     await setRole(r.profile.role, true);
-    reloadAll();
+    await reloadAll();
+    await Promise.all([V3.loadAll(), V4.loadAll(), V8.loadAll()]);
+    updateView();
   };
   go(step, { code });
 }
@@ -1405,6 +1414,7 @@ function mountSettings(view) {
       ${pcls === "ok" && backend.mode !== "demo" ? `<div class="set-row"><div><b>Abmelden</b><small>Keine Push-Nachrichten mehr auf diesem Gerät</small></div><button class="btn btn-ghost btn-sm" data-action="disable-push">Abmelden</button></div>` : ""}
       <div class="devices" id="devices"></div>
     </div>
+    ${serverMode() && state.session ? V8.settingsCardHTML() : ""}
     ${V6.notifyCardHTML()}
     ${V4.settingsCardHTML()}
     ${V3.soundCardHTML()}
@@ -1683,7 +1693,7 @@ async function submitRating(btn, id) {
   }
   btn.disabled = true;
   try {
-    const saved = await backend.updateOrder(id, { rating: d.stars, rating_comment: d.comment.trim() || null });
+    const saved = await backend.updateOrder(id, { rating: d.stars, rating_comment: d.comment.trim() || null, ...(d.wall && d.comment.trim() ? { wall: true } : {}) });
     delete state.drafts[id];
     backend.notify("rated", saved);
     sparkle(btn, 24);
@@ -1932,7 +1942,7 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (!el || el.disabled) return;
   if (el.dataset.seg) state.rewardSeg = el.dataset.seg;
-  const fn = CLICK[el.dataset.action] || V3.CLICK[el.dataset.action] || V4.CLICK[el.dataset.action] || V5.CLICK[el.dataset.action] || V6.CLICK[el.dataset.action] || V7.CLICK[el.dataset.action];
+  const fn = CLICK[el.dataset.action] || V3.CLICK[el.dataset.action] || V4.CLICK[el.dataset.action] || V5.CLICK[el.dataset.action] || V6.CLICK[el.dataset.action] || V7.CLICK[el.dataset.action] || V8.CLICK[el.dataset.action] || V9.CLICK[el.dataset.action];
   if (fn) { e.preventDefault(); fn(el, e); }
 });
 document.addEventListener("keydown", (e) => {
@@ -1964,6 +1974,7 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", (e) => {
   const t = e.target;
   if (V6.onChange(t) || V6.onInput(t) || V3.onFormChange(t) || V3.onChange(t) || V4.onChange(t)) return;
+  if (t.dataset.draftwall) (state.drafts[t.dataset.draftwall] ||= { stars: 0, comment: "" }).wall = t.checked;
   if (t.id === "sound-toggle") { state.sound = t.checked; LS.set("sound", t.checked ? "on" : "off"); if (t.checked) play("status", true); }
   if (t.id === "device-name") {
     state.device = t.value.trim() || guessDevice();
@@ -2071,7 +2082,7 @@ async function reloadAll() {
 V3.initV3({
   state, backend, $, $$, esc, LS, toast, openModal, closeModal, confirmDialog, promptDialog, setTab, updateView, mountView,
   mountOrderForm, newForm, changeStatus, ordersArr, myProfile, serverMode, orderNo, fmtTime, fmtDate, rel, mmss,
-  mountTips, updateTips,
+  mountTips, updateTips, hubHTML: () => V8.hubHTML(),
 });
 V6.initV6({ state, backend, $, $$, esc, toast, serverMode, ordersArr, V4, tileByKey: (k) => V3.tileByKey(k), ordererName: () => V3.ordererName(), openOrderModal: (p) => V3.openOrderModal(p), queueOrder: (o) => V3.queueOrder(o) });
 V5.initV5({ state, backend, $, $$, esc, toast, openModal, closeModal, updateView, myProfile, serverMode });
@@ -2081,9 +2092,19 @@ V7.initV7({
   refreshSettings: () => { if (state.tab === "einstellungen") mountView(); },
 });
 setOrderLookup((id) => state.orders.get(id));
+{
+  const ctx = {
+    state, backend, $, $$, esc, toast, openModal, closeModal, confirmDialog, updateView, updateBadges, myProfile, serverMode, ordersArr, orderNo, rel, fmtTime, UI, V4, isMine, applyOrder, qrSVG,
+    quickTiles: () => V3.quickTiles(), orderFromTile: (t) => V3.orderFromTile(t), queueOrder: (o) => V3.queueOrder(o), openSheet: (t, who) => V6.openSheet(t, who),
+    refreshStats: () => { lastStatsKey = ""; updateStats(); },
+  };
+  V8.initV8(ctx);
+  V9.initV9(ctx);
+}
 V4.initV4({
   state, backend, $, $$, esc, toast, openModal, closeModal, confirmDialog, setTab, updateView, mountView, updateBadges,
   mountLiveList, updateLiveList, mountHistory, updateHistory, ordersArr, myProfile, serverMode, orderNo, fmtTime, rel, mmss,
+  hubHTML: () => V8.hubHTML(), chatRowHTML: () => V8.chatRowHTML(),
   changeStatus, refreshPreview: () => refreshPreview(), highlight: (id) => highlight(id),
 });
 
@@ -2109,7 +2130,7 @@ async function init() {
   window.addEventListener("resize", moveGlider);
 
   backend.onStatus((s) => { state.conn = s; renderConn(); });
-  backend.onChange((o, kind) => { if (kind === "reload") { reloadAll(); V3.loadAll().then(updateView); } else if (o) applyOrder(o); });
+  backend.onChange((o, kind) => { if (kind === "reload") { reloadAll(); V3.loadAll().then(updateView); V8.loadAll(); } else if (o) applyOrder(o); });
   backend.onSettings((s) => {
     state.settings = s;
     if (!serverMode() && state.tab === "bestellen" && $("#who") && state.form) {
@@ -2119,7 +2140,7 @@ async function init() {
     if (state.tab === "einstellungen") updateSettings($("#view"));
   });
   backend.onTips((t) => applyTip(t));
-  backend.onTable((table, p) => { if (!V4.onTable(table, p)) V3.onTable(table, p); });
+  backend.onTable((table, p) => { if (!V8.onTable(table) && !V4.onTable(table, p)) V3.onTable(table, p); });
   backend.onProfiles(() => backend.listProfiles().then((p) => { state.profiles = p; if (state.tab === "einstellungen") updateSettings($("#view")); }).catch(() => {}));
   backend.onNotify(async (type, o) => {
     // Demo-Modus: Benachrichtigung zeigen, wenn diese Rolle gemeint ist
@@ -2168,6 +2189,9 @@ async function init() {
   await reloadAll();
   await V3.loadAll();
   await V4.loadAll();
+  await V8.loadAll();
+  if (state.session && params.get("bestellen")) V8.handleOrderLink(params.get("bestellen"));
+  if (state.session && params.get("open") === "pinnwand") { V8.openPage("pinnwand"); history.replaceState(null, "", location.pathname); }
   if (serverMode()) V4.startTyping();
   { const gift = new URLSearchParams(location.search).get("gift"); if (serverMode()) setTimeout(() => V5.showPendingGift(gift), 900); }
   { const th = new URLSearchParams(location.search).get("thread"); if (th && /^(family|o\d+)$/.test(th)) { state.chatThread = th; if (state.tab === "chat") mountView(); } }

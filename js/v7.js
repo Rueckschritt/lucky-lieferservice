@@ -368,7 +368,7 @@ export function showPrivacy() {
     <h2>🔒 In einfachen Worten</h2>
     <div class="pv-grid">
       <section><h3>✅ Was wir speichern</h3><ul>
-        <li>Was eure Familie in der App eingibt: Aufträge, Bewertungen, Chat, Fotos, Punkte, Trinkgeld-Notizen, Gutscheine, Einstellungen.</li>
+        <li>Was eure Familie in der App eingibt: Aufträge, Bewertungen, Chat, Fotos, Punkte, Trinkgeld-Notizen, Gutscheine, Rezepte, Pinnwand-Notizen, Einstellungen.</li>
         <li>Pro Person einen Namen und die Rolle (Auftraggeber / Lieferant), optional den Geburtstag.</li>
         <li>Pro Gerät einen Namen (z. B. „iPhone“), wann es zuletzt online war und – wenn ihr es erlaubt – die Adresse für Push-Nachrichten.</li>
       </ul></section>

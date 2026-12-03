@@ -146,6 +146,15 @@ class SupabaseBackend {
   async list(table, orderCol = "id", asc = false, limit = 1000) {
     return this._check(await this.sb.from(table).select("*").order(orderCol, { ascending: asc }).limit(limit));
   }
+  /** Alle Zeilen eines Zeitraums (seitenweise, ohne 1000er-Grenze) */
+  async range(table, col, from, to) {
+    const out = [];
+    for (let i = 0; ; i += 1000) {
+      const page = this._check(await this.sb.from(table).select("*").gte(col, from).lt(col, to).order(col).order("id").range(i, i + 999));
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
+  }
   onTable(cb) { (this.tableListeners ||= new Set()).add(cb); }
   /** Edge Function family-photo (signierte Upload-/Ansichts-Links) */
   async photo(body) {
@@ -234,6 +243,10 @@ class SupabaseBackend {
       .on("postgres_changes", { event: "*", schema: "public", table: "weekly_reports" }, (p) => this.tableListeners?.forEach((cb) => cb("weekly_reports", p)))
       .on("postgres_changes", { event: "*", schema: "public", table: "chat_messages" }, (p) => this.tableListeners?.forEach((cb) => cb("chat_messages", p)))
       .on("postgres_changes", { event: "*", schema: "public", table: "chat_reads" }, (p) => this.tableListeners?.forEach((cb) => cb("chat_reads", p)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "menu_items" }, (p) => this.tableListeners?.forEach((cb) => cb("menu_items", p)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "menu_specials" }, (p) => this.tableListeners?.forEach((cb) => cb("menu_specials", p)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "recipes" }, (p) => this.tableListeners?.forEach((cb) => cb("recipes", p)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "family_notes" }, (p) => this.tableListeners?.forEach((cb) => cb("family_notes", p)))
       .on("postgres_changes", { event: "*", schema: "public", table: "app_settings" }, (p) => {
         if (p.new?.key === "family") this.settingsListeners.forEach((cb) => cb({ ...DEFAULT_SETTINGS, ...p.new.value }));
       })

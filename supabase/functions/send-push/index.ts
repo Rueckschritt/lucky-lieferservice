@@ -188,6 +188,10 @@ export function buildChatMessage(m, o) {
   };
 }
 
+export function buildNoteMessage(n) {
+  return { type: "note", noteId: n.id, tag: `note-${n.id}`, url: "./?open=pinnwand", title: `📝 ${n.author} an der Pinnwand`, body: n.body.length > 120 ? n.body.slice(0, 117) + "…" : n.body };
+}
+
 export function buildVoucherMessage(event, v) {
   const base = { type: "voucher", voucherId: v.id, tag: `voucher-${v.id}`, url: "./?tab=belohnung&seg=gutscheine" };
   if (event === "request") return { ...base, title: `🎟️ ${v.owner_name} möchte einlösen`, body: `${v.emoji} ${v.title} (${v.code}) – jetzt bestätigen oder ablehnen.`, requireInteraction: true };
@@ -307,7 +311,7 @@ async function sendOne(sub, msg, vapid, opts) {
 export async function handler(req) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
-    const { type, orderId, endpoint, tipId, reportId, voucherId, event, kind, messageId } = await req.json();
+    const { type, orderId, endpoint, tipId, reportId, voucherId, event, kind, messageId, noteId } = await req.json();
     const vapid = {
       publicKey: env("VAPID_PUBLIC_KEY"),
       privateKey: env("VAPID_PRIVATE_KEY"),
@@ -351,6 +355,14 @@ export async function handler(req) {
       msg = buildChatMessage(m, o);
       ev = "chat";
       subs = await rest("rpc/chat_targets", { method: "POST", body: JSON.stringify({ p_exclude: m.profile_id, p_family: m.family_id }) });
+      opts = { ttl: 12 * 3600, urgency: "normal" };
+    } else if (type === "note") {
+      const claimed = await rest("rpc/claim_note", { method: "POST", body: JSON.stringify({ p_id: Number(noteId) }) });
+      if (!claimed || !claimed.length) return json({ skipped: "schon benachrichtigt" });
+      const n = claimed[0];
+      msg = buildNoteMessage(n);
+      ev = "note"; // standardmaessig aus, pro Geraet einschaltbar
+      subs = await rest("rpc/note_targets", { method: "POST", body: JSON.stringify({ p_exclude: n.profile_id, p_family: n.family_id }) });
       opts = { ttl: 12 * 3600, urgency: "normal" };
     } else if (type === "report") {
       const claimed = await rest("rpc/claim_report", { method: "POST", body: JSON.stringify({ p_id: Number(reportId) }) });

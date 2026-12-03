@@ -136,6 +136,7 @@ export function defaults(cat) {
 }
 
 export function titleFor(catId, details) {
+  if (details?.__title) return String(details.__title).slice(0, 60); // Eintrag der Café-Karte behaelt seinen Namen
   if (catId === "sonstiges" && details.titel?.trim()) return details.titel.trim().slice(0, 60);
   if (catId === "lernen") return `${details.fach === "Hausaufgaben" ? "Hausaufgaben" : `${details.fach || ""} lernen`}`.trim();
   if (catId === "hund") return details.aufgabe || "Hund";

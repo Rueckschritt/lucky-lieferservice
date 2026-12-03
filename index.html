@@ -8,6 +8,10 @@
   <meta name="theme-color" content="#0a0a0f">
   <meta name="color-scheme" content="dark">
   <link rel="manifest" href="manifest.webmanifest">
+  <script>
+    // Bestell-Link als iPhone-Lesezeichen: ohne Manifest merkt sich iOS die Adresse samt ?bestellen=…
+    if (/iPhone|iPad/.test(navigator.userAgent) && new URLSearchParams(location.search).has("bestellen")) document.querySelector('link[rel="manifest"]').remove();
+  </script>
   <link rel="icon" href="icons/logo.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">

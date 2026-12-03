@@ -8,6 +8,12 @@ liefert ab und wird bewertet.
 - **Push:** echter Web Push (RFC 8291 + VAPID), ohne externe Bibliotheken
 - Ohne Server-Konfiguration läuft die App im **Demo-Modus** (nur lokal)
 
+## Neu in Version 6
+- **Café-Karte** (`menu_items`, `menu_specials`) und **Rezeptbuch** (`recipes`), **Familien-Pinnwand** (`family_notes`), **Bewertungs-Pinnwand** (`orders.wall*`): `js/v8.js`
+- **Siri & Kurzbefehle**: Edge Function `shortcut-order`, Schlüssel nur als Hash (`shortcut_keys`), max. 3 Bestellungen pro Minute. Bestell-Link: `?bestellen=kaffee`
+- **Lucky Wrapped, Lieferanten-Ausweis, Streak-Kalender**: `js/v9.js`; **Monatsabrechnung** als PDF ohne Fremdbibliothek: `js/pdf.js`
+- Datenbank: `supabase/migration_011_v6.sql`. Test: `python tools/test_v6.py`
+
 ## Neu in Version 5.1: Jedes Gerät handelt nur als sein Profil
 - Besteller ist immer das Profil des Geräts (keine Auswahl „Wer bestellt?“), oben steht „👤 Name“.
 - Bewerten und Stornieren nur durch den Besteller selbst; Lieferant setzt Status und sich selbst als Lieferant.

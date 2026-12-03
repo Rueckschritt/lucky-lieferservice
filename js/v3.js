@@ -68,7 +68,7 @@ const pinKey = () => "lucky.pins." + ordererName();
 function pins() { try { return JSON.parse(localStorage.getItem(pinKey())) || []; } catch { return []; } }
 function setPins(p) { localStorage.setItem(pinKey(), JSON.stringify(p)); }
 
-function quickTiles() {
+export function quickTiles() {
   const all = favorites(C.ordersArr(), ordererName(), 30);
   const p = pins();
   const pinned = p.map((k) => all.find((t) => t.key === k)).filter(Boolean).map((t) => ({ ...t, pinned: true }));
@@ -82,6 +82,7 @@ export function mountQuick(view) {
   view.innerHTML = `<section class="page quick-page">
     <div class="page-head"><div><p class="eyebrow">Schnellbestellung</p><h1>Was darf's sein, ${C.esc(who)}?</h1></div>
       ${!C.serverMode() && names.length > 1 ? `<div class="who-switch">${names.map((n) => `<button class="chip chip-sm ${n === who ? "on" : ""}" data-action="quick-who" data-value="${C.esc(n)}">${C.esc(n)}</button>`).join("")}</div>` : ""}</div>
+    ${C.hubHTML()}
     <div class="quick-grid" id="quick-grid"></div>
     <button class="quick-new" data-action="quick-new"><span>${UI.plus}</span><div><b>Eigener Auftrag</b><small>Alle Optionen: Details, Zeitlimit, Priorität, Foto, Wiederholen</small></div></button>
     <section class="recurring-box">
@@ -115,7 +116,7 @@ export function updateQuick() {
 
 export function tileByKey(key) { return quickTiles().find((t) => t.key === key); }
 
-function orderFromTile(t) {
+export function orderFromTile(t) {
   return {
     category: t.category, title: t.title, icon: t.icon || CAT[t.category]?.emoji || "📦", orderer: ordererName(),
     details: t.details, summary: t.summary || summarize(t.category, t.details), note: t.note || null,

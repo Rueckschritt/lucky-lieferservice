@@ -237,7 +237,7 @@ export async function compressImage(file, max = 1280) {
 
 // ================================================================== Signierte Bild-Links (Anhaenge & Chat)
 const signed = new Map(); // path -> {url, until}
-let signing = false;
+let signing = false, signAgain = false;
 export async function fillSigned() {
   if (!C.state.session) return;
   const imgs = C.$$("img[data-sign]");
@@ -247,7 +247,8 @@ export async function fillSigned() {
     if (hit && hit.until > Date.now()) { if (img.src !== hit.url) img.src = hit.url; }
     else if (!missing.includes(img.dataset.sign)) missing.push(img.dataset.sign);
   }
-  if (!missing.length || signing) return;
+  if (!missing.length) return;
+  if (signing) { signAgain = true; return; }
   signing = true;
   try {
     const { urls } = await C.backend.photo({ action: "sign", paths: missing });
@@ -255,6 +256,7 @@ export async function fillSigned() {
     for (const img of C.$$("img[data-sign]")) { const hit = signed.get(img.dataset.sign); if (hit) img.src = hit.url; }
   } catch (e) { console.warn(e); }
   signing = false;
+  if (signAgain) { signAgain = false; fillSigned(); }
 }
 function showSigned(path) {
   const hit = signed.get(path);
@@ -444,7 +446,7 @@ function groupFilterHTML() {
 export function mountOrders(view) {
   const seg = C.state.orderSeg || "live";
   const planned = plannedArr().length;
-  view.innerHTML = `<div class="orders-seg">${SEGS.map(([id, l]) => `<button class="rs-btn ${seg === id ? "on" : ""}" data-action="order-seg" data-value="${id}">${l}${id === "geplant" && planned ? ` <b class="seg-badge gold">${planned}</b>` : ""}</button>`).join("")}</div>
+  view.innerHTML = `${C.state.role === "lieferant" && seg === "live" ? C.hubHTML() : ""}<div class="orders-seg">${SEGS.map(([id, l]) => `<button class="rs-btn ${seg === id ? "on" : ""}" data-action="order-seg" data-value="${id}">${l}${id === "geplant" && planned ? ` <b class="seg-badge gold">${planned}</b>` : ""}</button>`).join("")}</div>
     ${seg !== "kalender" ? groupFilterHTML() : ""}
     <div id="orders-body"></div>`;
   const body = C.$("#orders-body");
@@ -643,7 +645,7 @@ export function updateChat() {
 function renderThreadList() {
   const el = C.$("#chat-list");
   if (!el) return;
-  el.innerHTML = `<h1 class="chat-h1">Chat</h1><ul>${threads().map(({ thread, last }) => {
+  el.innerHTML = `<h1 class="chat-h1">Chat</h1><ul>${C.chatRowHTML()}${threads().map(({ thread, last }) => {
     const tt = threadTitle(thread);
     const u = unreadFor(thread);
     return `<li class="ct-row ${C.state.chatThread === thread ? "on" : ""}" data-action="chat-thread" data-thread="${thread}">

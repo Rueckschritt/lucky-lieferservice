@@ -19,6 +19,7 @@
     { "src": "icons/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
+    { "name": "Kaffee bestellen", "url": "./?bestellen=kaffee", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Neuer Auftrag", "url": "./?tab=bestellen", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

@@ -73,9 +73,20 @@ export async function handler(req) {
       return json({ path, signedToken });
     }
 
+    // Fotos fuer Café-Karte (Lieferant), Rezepte und Ausweis
+    if (action === "media-upload") {
+      const kind = String(body.kind);
+      if (!["menu", "recipe", "avatar"].includes(kind)) return json({ error: "Ungültiger Foto-Typ." }, 400);
+      if (kind === "menu" && who.role !== "lieferant") return json({ error: "Die Karte pflegt der Lieferant." }, 403);
+      const path = `${kind}/${crypto.randomUUID()}.jpg`;
+      const r = await call(`/storage/v1/object/upload/sign/${BUCKET}/${path}`, {});
+      await register(path);
+      return json({ path, signedToken: new URL(r.url, "http://x").searchParams.get("token") });
+    }
+
     if (action === "sign") {
       const wanted = (Array.isArray(body.paths) ? body.paths : []).map(String)
-        .filter((p) => /^(orders\/\d+|attach|chat)\/[a-f0-9-]+\.jpg$/.test(p)).slice(0, 60);
+        .filter((p) => /^(orders\/\d+|attach|chat|menu|recipe|avatar)\/[a-f0-9-]+\.jpg$/.test(p)).slice(0, 60);
       // nur Fotos der eigenen Familie
       const paths = wanted.length ? await call("/rest/v1/rpc/photo_allowed", { p_family: fam, p_paths: wanted }) : [];
       if (!paths.length) return json({ urls: {} });
